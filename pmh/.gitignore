@@ -1,0 +1,5 @@
+__pycache__/
+*.tmp
+chaines.npy
+/mesures/tirages.npz
+/essai_calibration_N/rapide/
