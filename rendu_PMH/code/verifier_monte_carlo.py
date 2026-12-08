@@ -1,4 +1,4 @@
-"""Contrôler le bruit du filtre, puis la reproductibilité des chaînes PMH."""
+"""Lancer les dix chaînes finales et vérifier leur convergence."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,39 +12,14 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm, rankdata
 
-from calibrer_pmh import charger_aud_usd
-from filtres_adrien import auxiliary_pf
+from essai_nombre_particules import charger_rendements
 from pmh import pmh
 
 
 PARAMETRES = ("beta", "phi", "sigma")
 SYMBOLES = ("β", "φ", "σ_η")
-GRILLE_N = (64, 128, 256, 512, 1024)
 N = 256
-PAS = np.array([0.06, 0.02, 0.04])
-SEUIL_VARIANCE = 0.30
-
-
-def controler_filtre(y):
-    """Les rendements et θ restent fixes. Seule la graine du filtre varie."""
-    pilote, _, _, _ = pmh(y, [0.90, 0.95, 0.24], PAS / 2, 300, 1500, 101, False)
-    pilote = pilote[501:]
-    ordre = np.argsort(pilote[:, 2])
-    points = pilote[ordre[[100, 500, 900]]]
-    mesures = []
-    for n in GRILLE_N:
-        for point, theta in enumerate(points, start=1):
-            debut = perf_counter()
-            estimations = [
-                auxiliary_pf(y, *theta, N=n, seed=1000 + 100*(point - 1) + repetition)
-                for repetition in range(100)
-            ]
-            if not np.isfinite(estimations).all():
-                raise RuntimeError("Log-vraisemblance non finie au point {}, N={}.".format(point, n))
-            mesures.append([n, point, *theta, np.var(estimations, ddof=1),
-                            10 * (perf_counter() - debut)])
-    return pd.DataFrame(mesures, columns=["N", "point", *PARAMETRES,
-                                          "variance_log_L", "ms_par_filtre"])
+PAS = np.array([0.09, 0.03, 0.06])
 
 
 def normaliser_rangs(tirages):
@@ -105,7 +80,7 @@ def lancer_chaine(y, indice, iterations):
         if not np.array_equal(historique[1:][rejets], historique[:-1][rejets]):
             raise RuntimeError("État modifié après rejet, chaîne {}.".format(indice + 1))
     print("Chaîne {}/10 terminée".format(indice+1), flush=True)
-    return chaine, chemins, log_l, acceptations, perf_counter() - debut
+    return chaine, acceptations, perf_counter() - debut
 
 
 def resumer_les_chaines(chaines, acceptations, temps, chauffe):
@@ -129,26 +104,35 @@ def resumer_les_chaines(chaines, acceptations, temps, chauffe):
     )
 
 
-def tracer(sortie, bruit, tirages):
-    fig, ax = plt.subplots(figsize=(7.2, 4), layout="constrained")
-    for point, valeurs in bruit.groupby("point"):
-        ax.loglog(valeurs.N, valeurs.variance_log_L, "o-", label="Triplet {}".format(point))
-    ax.axhline(SEUIL_VARIANCE, ls="--", color="gray", label="Seuil choisi 0,30")
-    ax.set(xlabel="Nombre de particules", ylabel="Variance de la log-vraisemblance estimée")
-    ax.legend()
-    fig.savefig(sortie / "bruit_filtre.png", dpi=160)
+def tracer(sortie, tirages):
+    fig, axes = plt.subplots(1, 3, figsize=(10, 3.8), layout="constrained")
+    for indice, (axe, symbole) in enumerate(zip(axes, SYMBOLES)):
+        axe.hist(tirages[:, :, indice].ravel(), bins=40, density=True, color="#cc66a8")
+        axe.set_xlabel(symbole)
+        axe.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Densité a posteriori")
+    fig.suptitle("AUD/USD · Distributions a posteriori du PMH")
+    fig.savefig(sortie / "Figure_7_PMH_AUD_USD.png", dpi=220)
     plt.close(fig)
 
-    fig, axes = plt.subplots(3, 3, figsize=(11, 7), layout="constrained")
-    for i, symbole in enumerate(SYMBOLES):
-        for valeurs in tirages[:, :, i]:
-            axes[i, 0].plot(valeurs, lw=.45, alpha=.55)
-        axes[i, 0].set(ylabel=symbole, xlabel="Itération après chauffe")
-        axes[i, 1].hist(tirages[:, :, i].ravel(), bins=40, density=True, color="#a83968")
-        axes[i, 1].set(xlabel=symbole, ylabel="Densité")
-        axes[i, 2].scatter(np.arange(1, 11), tirages[:, :, i].mean(axis=1), color="#13776e")
-        axes[i, 2].set(xlabel="Chaîne", ylabel="Moyenne de {}".format(symbole))
-    fig.savefig(sortie / "chaines_et_posterieures.png", dpi=160)
+
+def tracer_variabilite(sortie, par_chaine):
+    fig, axes = plt.subplots(1, 3, figsize=(10, 4), layout="constrained")
+    indices = np.arange(1, len(par_chaine) + 1)
+    for axe, nom, symbole in zip(axes, PARAMETRES, SYMBOLES):
+        valeurs = par_chaine[nom]
+        moyenne = valeurs.mean()
+        ecart_type = valeurs.std(ddof=1)
+        axe.scatter(indices, valeurs, color="#a83968", zorder=3)
+        axe.axhline(moyenne, color="#203e52", linestyle="--", label="Moyenne globale")
+        axe.set(title="{} · Écart-type = {:.4f}".format(symbole, ecart_type).replace(".", ","),
+                xlabel="Chaîne", xticks=indices)
+        axe.grid(axis="y", alpha=0.25)
+        axe.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Moyenne après chauffe")
+    axes[0].legend(frameon=False, loc="best")
+    fig.suptitle("AUD/USD · Variabilité Monte Carlo entre dix chaînes")
+    fig.savefig(sortie / "Variabilite_Monte_Carlo.png", dpi=220)
     plt.close(fig)
 
 
@@ -157,34 +141,30 @@ def main():
     parser.add_argument("--iterations", type=int, default=5000)
     parser.add_argument("--chauffe", type=int, default=1000)
     parser.add_argument("--travailleurs", type=int, default=4)
-    parser.add_argument("--sortie", type=Path, default=Path(__file__).with_name("mesures"))
+    parser.add_argument("--sortie", type=Path, default=Path(__file__).with_name("mesures_finales"))
     args = parser.parse_args()
     if args.chauffe < 0 or args.iterations - args.chauffe < 8 or args.travailleurs < 1:
         parser.error("Il faut au moins huit itérations après chauffe et un travailleur.")
     sortie = args.sortie
     sortie.mkdir(parents=True, exist_ok=True)
-    serie = charger_aud_usd()
-    y = serie.to_numpy()
-    bruit = controler_filtre(y)
-    bruit.to_csv(sortie / "bruit_filtre.csv", index=False)
-    maxima = bruit.groupby("N").variance_log_L.max()
-    print("Variance maximale par N :", flush=True)
-    print(maxima, flush=True)
-    # Le filtre compilé libère le verrou Python pendant la boucle des semaines.
+    graphiques = Path(__file__).resolve().parents[1] / "graphique"
+    graphiques.mkdir(exist_ok=True)
+    y = charger_rendements()
     with ThreadPoolExecutor(max_workers=args.travailleurs) as pool:
         futures = [pool.submit(lancer_chaine, y, i, args.iterations) for i in range(10)]
         resultats = [future.result() for future in futures]
-    chaines, chemins, log_l, acceptations, temps = map(np.array, zip(*resultats))
+    chaines, acceptations, temps = map(np.array, zip(*resultats))
     np.savez_compressed(
-        sortie / "tirages.npz", chaines=chaines, trajectoires=chemins,
-        log_vraisemblances=log_l, acceptations=acceptations, chauffe=args.chauffe,
-        rendements=y, dates=serie.index.to_numpy(dtype="datetime64[D]"),
+        sortie / "tirages_parametres.npz", chaines=chaines,
+        acceptations=acceptations, chauffe=args.chauffe,
+        rendements=y,
         particules=N, pas=PAS, graines=np.arange(600, 610),
     )
     tirages, par_chaine, synthese = resumer_les_chaines(chaines, acceptations, temps, args.chauffe)
     par_chaine.to_csv(sortie / "diagnostics_par_chaine.csv", index=False)
     synthese.to_csv(sortie / "synthese.csv", index=False)
-    tracer(sortie, bruit, tirages)
+    tracer(graphiques, tirages)
+    tracer_variabilite(graphiques, par_chaine)
     print(synthese.to_string(index=False), flush=True)
 
 

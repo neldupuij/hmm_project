@@ -57,14 +57,12 @@ def pmh(
     for iteration in range(1, nombre_iterations + 1):
 
         # Ligne 4. La marche gaussienne propose les trois paramètres.
-        # Chaque taille de pas règle le déplacement de son paramètre.
         bruit = rng.standard_normal(3)
         parametres_candidats = parametres_courants + tailles_de_pas * bruit
         log_prior_candidat = calculer_log_prior(parametres_candidats)
 
         if np.isfinite(log_prior_candidat):
-            # Ligne 5. Le filtre évalue le candidat déjà tiré,
-            # sur les mêmes rendements, avec de nouveaux tirages de particules.
+            # Ligne 5. Évaluer le triplet candidat avec le filtre.
             graine_filtre = int(rng.integers(0, 2**63))
             log_vraisemblance_candidate, trajectoire_candidate = auxiliary_pf(
                 rendements,
@@ -75,20 +73,15 @@ def pmh(
             )
 
             # Ligne 6. Calculer alpha.
-            # En logarithme, prior × vraisemblance devient une somme.
             score_courant = log_prior_courant + log_vraisemblance_courante
             score_candidat = log_prior_candidat + log_vraisemblance_candidate
 
             # La marche gaussienne est symétrique. Le ratio des q vaut 1.
-            # exp(min(0, différence)) équivaut à min(1, exp(différence)).
             difference_log_scores = score_candidat - score_courant
             alpha = np.exp(min(0.0, difference_log_scores))
         else:
-            # Hors du domaine, la probabilité d'accepter est zéro.
-            # On saute l'appel au filtre.
             alpha = 0.0
 
-        # Tirer U uniformément entre 0 et 1, puis le comparer à alpha.
         uniforme = rng.random()
 
         if uniforme < alpha:
