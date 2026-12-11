@@ -1,94 +1,182 @@
+"""
+Intégrateur RMHMC : leapfrog implicite (éq. 44-46) résolu par points fixes, énergie (éq. 42).
+Toute l'algèbre passe par la factorisation de Cholesky bande (O(T)).
+"""
+from collections import Counter
+from typing import NamedTuple
+
 import numpy as np
-from sv_model import eval_cible_et_grad
-from sv_geometry import metrique_et_derivees_sv, dans_domaine_valide
+from numpy.linalg import LinAlgError
+from scipy.linalg import cho_solve, cho_solve_banded, cholesky_banded
+
+from sv_geometry import dans_domaine_valide, metrique_et_derivees_sv, metrique_sv
+from sv_model import log_cible_et_grad
+
+LOG2PI = np.log(2.0 * np.pi)
+DIAG = Counter()  # causes de rejet, pour le diagnostic
 
 
-def energie_hamiltonienne(q, p, log_cible_q, G):
+class Factorisation(NamedTuple):
+    G: tuple        # (d, e, G_u)
+    cb: np.ndarray  # Cholesky bande supérieure de G_h, shape (2, T)
+    Lu: np.ndarray  # Cholesky 3x3 de G_u
+    logdet: float   # log|G|
+
+
+class Etat(NamedTuple):
+    q: np.ndarray        # position
+    log_c: float         # log-cible
+    F: Factorisation     # factorisation de G(q)
+    dG: list             # dérivées de G
+    base: np.ndarray     # -grad log pi + 1/2 tr(G^{-1} dG), indépendant de p
+
+
+def factoriser(G):
+    """Cholesky de G = (d, e, G_u). Lève LinAlgError si G n'est pas définie positive."""
+    d, e, G_u = G
+    T = len(d)
+    ab = np.zeros((2, T))
+    ab[0, 1:] = e
+    ab[1] = d
+    cb = cholesky_banded(ab, lower=False)
+    Lu = np.linalg.cholesky(G_u)
+    logdet = 2.0 * (np.sum(np.log(cb[1])) + np.sum(np.log(np.diag(Lu))))
+    return Factorisation(G, cb, Lu, float(logdet))
+
+
+def vitesse(F, p):
+    """grad_p H = G(q)^{-1} p."""
+    T = len(F.G[0])
+    return np.concatenate([
+        cho_solve_banded((F.cb, False), p[:T]),
+        cho_solve((F.Lu, True), p[T:]),
+    ])
+
+
+def energie_hamiltonienne(log_c, F, p):
+    """H(q, p) = -log pi(q) + 1/2 ((T+3) log 2pi + log|G|) + 1/2 p^T G^{-1} p (éq. 42)."""
+    T = len(F.G[0])
+    return -log_c + 0.5 * ((T + 3) * LOG2PI + F.logdet) + 0.5 * float(p @ vitesse(F, p))
+
+
+def _diag_et_surdiag_inverse(F):
     """
-    Définition de l'Hamiltonien H(q, p) (éq. 42).
-    - Énergie potentielle : -log pi(q)
-    - Terme de volume (normalisation de p | q ~ N(0, G(q))) pour avoir la bonne cible : 0.5 * log((2*pi)^n * |G(q)|)
-    - Énergie cinétique : 0.5 * p^T G(q)^(-1) p
+    Diagonale et sur-diagonale de G_h^{-1} (récurrence de Takahashi).
+    Pivots LDL^T : D_i = U_ii^2, et L_{i+1,i} = e_i / D_i.
     """
-    if not np.isfinite(log_cible_q):
-        return np.inf
-
-    sign, logdet_G = np.linalg.slogdet(G)
-    if sign <= 0 or not np.isfinite(logdet_G):
-        return np.inf
-
-    n_dim = len(q)
-    G_inv_p = np.linalg.solve(G, p)
-
-    potentiel = -log_cible_q
-    volume = 0.5 * (n_dim * np.log(2.0 * np.pi) + logdet_G)
-    cinetique = 0.5 * float(p @ G_inv_p)
-    return potentiel + volume + cinetique
+    e = F.G[1]
+    piv = F.cb[1] ** 2
+    T = len(piv)
+    zd = np.empty(T)
+    ze = np.empty(T - 1)
+    zd[-1] = 1.0 / piv[-1]
+    for i in range(T - 2, -1, -1):
+        r = e[i] / piv[i]
+        ze[i] = -r * zd[i + 1]
+        zd[i] = 1.0 / piv[i] + r * r * zd[i + 1]
+    return zd, ze
 
 
+def _gradient_base(F, grad_c, dG):
+    """Partie de grad_q H indépendante de p : -grad log pi + 1/2 tr(G^{-1} dG/du_k)."""
+    T = len(F.G[0])
+    zd, ze = _diag_et_surdiag_inverse(F)
+    G_u_inv = np.linalg.inv(F.G[2])
 
-def gradients_hamiltonien(q, p, grad_log_cible_q, G, dG_list):
+    base = -grad_c.copy()
+    for k, (dd, de, dGu) in enumerate(dG):
+        trace = zd @ dd + 2.0 * (ze @ de) + np.sum(G_u_inv * dGu.T)
+        base[T + k] += 0.5 * trace
+    return base
+
+
+def _grad_q(F, p, base, dG):
+    """grad_q H = base - 1/2 p^T G^{-1} dG G^{-1} p."""
+    T = len(F.G[0])
+    v = vitesse(F, p)
+    vh, vu = v[:T], v[T:]
+    g = base.copy()
+    for k, (dd, de, dGu) in enumerate(dG):
+        quad = dd @ (vh * vh) + 2.0 * (de @ (vh[:-1] * vh[1:])) + vu @ dGu @ vu
+        g[T + k] -= 0.5 * quad
+    return g
+
+
+def etat_geometrique(q, y):
     """
-    Calcul des gradients de l'hamiltonien grad_q H(q, p) et grad_p H(q, p).
-    - grad_p H = G(q)^(-1) p
-    - grad_q H = -grad_q log pi(q) + 0.5 * tr(G^(-1) dG/dq_i) - 0.5 * p^T G^(-1) (dG/dq_i) G^(-1) p
+    Calcule une fois tout ce qui dépend de q : cible, factorisation, termes du gradient.
+    Renvoie None si q est invalide.
     """
-    G_inv = np.linalg.inv(G)
-    grad_p_H  = G_inv @ p
+    if not dans_domaine_valide(q):
+        DIAG["hors_domaine"] += 1
+        return None
+    log_c, grad_c = log_cible_et_grad(q, y)
+    if not (np.isfinite(log_c) and np.all(np.isfinite(grad_c))):
+        DIAG["cible_non_finie"] += 1
+        return None
+    G, dG = metrique_et_derivees_sv(q, len(y))
+    try:
+        F = factoriser(G)
+    except LinAlgError:
+        DIAG["G_non_pd"] += 1
+        return None
+    base = _gradient_base(F, grad_c, dG)
+    return Etat(np.array(q, dtype=float), log_c, F, dG, base)
 
-    grad_q_H = np.zeros_like(q, dtype=float)
-    for i, dG_i in enumerate(dG_list):
-        grad_volume = 0.5 * np.trace(G_inv @ dG_i)
-        grad_cinetique = -0.5 * (grad_p_H @ dG_i @ grad_p_H) # = p.T @ G_inv @ dG_i @ G_inv @ p
-        grad_q_H[i] = -grad_log_cible_q[i] + grad_volume + grad_cinetique
 
-    return grad_q_H, grad_p_H
+def _point_fixe_impulsion(e, p, eps, n_fp, tol):
+    """Éq. (44) : p_demi = p - eps/2 grad_q H(q, p_demi), q fixé à q(t)."""
+    p_demi = p
+    for _ in range(n_fp):
+        g = _grad_q(e.F, p_demi, e.base, e.dG)
+        if not np.all(np.isfinite(g)):
+            break
+        p_new = p - 0.5 * eps * g
+        if np.max(np.abs(p_new - p_demi)) < tol:
+            return p_new
+        p_demi = p_new
+    DIAG["echec_point_fixe_p"] += 1
+    return None
 
 
-def pas_leapfrog_implicite(q, p, eps, y, h, n_fp=5):
+def _point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol):
+    """Éq. (45) : q_suiv = q + eps/2 (v0 + G(q_suiv)^{-1} p_demi), résolu par point fixe."""
+    q_s, F_s = e.q, e.F
+    for _ in range(n_fp):
+        q_new = e.q + 0.5 * eps * (v0 + vitesse(F_s, p_demi))
+        if not dans_domaine_valide(q_new):
+            break
+        if np.max(np.abs(q_new - q_s)) < tol:
+            return q_new
+        q_s = q_new
+        F_s = factoriser(metrique_sv(q_s, T))
+    DIAG["echec_point_fixe_q"] += 1
+    return None
+
+
+def pas_leapfrog(e, p, eps, y, n_fp=12, tol=1e-7):
     """
-    Étape 4 : Un pas complet d'intégration RMHMC (éq. 44-46) résolu par point fixe.
-    `eval_cible_et_grad(q)` doit renvoyer `(log_cible_q, grad_log_cible_q)`.
-    Implicite car les deux gradients dépendent de p et de q donc pas séparable, on utilise
-    l'arg n_fp pour s'approcher de la solution exacte.
+    Un pas de leapfrog implicite (éq. 44-46). Renvoie (etat_suivant, p_suivant) ou None.
+    Un point fixe non convergé rejette le pas.
     """
     T = len(y)
-
-    log_cible_q, grad_cible_q = eval_cible_et_grad(q, y, h)
-    if not np.isfinite(log_cible_q):
-        return None, None, False
-
-    G_q, dG_q = metrique_et_derivees_sv(q[2], q[1], q[0], T)
-
-    # Demi-pas implicite en impulsion (éq. 44)
-    p_demi = p.copy()
-    for _ in range(n_fp):
-        grad_q_H, _ = gradients_hamiltonien(q, p_demi, grad_cible_q, G_q, dG_q)
-        p_demi = p - 0.5 * eps * grad_q_H
-
-    # Vitesse au point de départ avec p_demi
-    _, grad_p_H_q = gradients_hamiltonien(q, p_demi, grad_cible_q, G_q, dG_q)
-
-    # Pas complet implicite en position (éq. 45)
-    q_suiv = q.copy()
-    for _ in range(n_fp):
-        if not dans_domaine_valide(q_suiv):
-            return None, None, False
-        G_suiv, _ = metrique_et_derivees_sv(q_suiv[2], q_suiv[1], q_suiv[0], T)
-        grad_p_H_q_suiv = np.linalg.solve(G_suiv, p_demi)
-        q_suiv = q + 0.5 * eps * (grad_p_H_q + grad_p_H_q_suiv)
-
-    if not dans_domaine_valide(q_suiv):
-        return None, None, False
-
-    # Second demi-pas en impulsion (éq. 46)
-    log_cible_suiv, grad_cible_suiv = eval_cible_et_grad(q_suiv, y, h)
-    if not np.isfinite(log_cible_suiv):
-        return None, None, False
-
-    G_suiv, dG_suiv = metrique_et_derivees_sv(q_suiv[2], q_suiv[1], q_suiv[0], T)
-    grad_q_H_suiv, _ = gradients_hamiltonien(q_suiv, p_demi, grad_cible_suiv, G_suiv, dG_suiv)
-    p_suiv = p_demi - 0.5 * eps * grad_q_H_suiv
-
-    return q_suiv, p_suiv, True
-
+    try:
+        p_demi = _point_fixe_impulsion(e, p, eps, n_fp, tol)
+        if p_demi is None:
+            return None
+        v0 = vitesse(e.F, p_demi)
+        q_suiv = _point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol)
+        if q_suiv is None:
+            return None
+        e_suiv = etat_geometrique(q_suiv, y)
+        if e_suiv is None:
+            return None
+        # Éq. (46) : second demi-pas en impulsion, gradient évalué en q(t+eps)
+        p_suiv = p_demi - 0.5 * eps * _grad_q(e_suiv.F, p_demi, e_suiv.base, e_suiv.dG)
+    except LinAlgError:
+        DIAG["echec_algebre"] += 1
+        return None
+    if not np.all(np.isfinite(p_suiv)):
+        DIAG["p_non_fini"] += 1
+        return None
+    return e_suiv, p_suiv

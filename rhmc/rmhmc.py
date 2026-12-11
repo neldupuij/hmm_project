@@ -1,89 +1,98 @@
+"""
+Création de la Chaîne RMHMC sur q = [h, u_beta, u_phi, u_sigma].
+L'état géométrique de chaque point est calculé une seule fois : la fin d'un pas
+sert de début au pas suivant.
+"""
 import numpy as np
 
-from integrator import energie_hamiltonienne, pas_leapfrog_implicite
-from sv_geometry import metrique_et_derivees_sv
-from sv_model import eval_cible_et_grad
+from integrator import DIAG, energie_hamiltonienne, etat_geometrique, pas_leapfrog
+from sv_geometry import depuis_espace_libre
 
 
-def iteration_rmhmc(q_courant, eps, nb_pas, y, h, rng, n_fp=5):
+def echantillonner_impulsion(F, rng):
     """
-    Une itération complète RMHMC.
-    Retourne (q_suivant, accepte).
+    p ~ N(0, G(q)) sans matrice dense.
+    Bloc latent : p_h = U^T z, où U est le facteur bande supérieur (U^T U = G_h).
+    Bloc paramètres : p_u = L_u z, où L_u L_u^T = G_u.
     """
-    T = len(y)
+    cb = F.cb
+    z = rng.standard_normal(cb.shape[1])
+    p_h = cb[1] * z
+    p_h[1:] += cb[0, 1:] * z[:-1]
+    return np.concatenate([p_h, F.Lu @ rng.standard_normal(3)])
 
-    log_cible_0, _ = eval_cible_et_grad(q_courant, y, h)
-    G_0, _ = metrique_et_derivees_sv(q_courant[2], q_courant[1], q_courant[0], T)
 
-    L_chol = np.linalg.cholesky(G_0)
-    p_0 = L_chol @ rng.standard_normal(len(q_courant))
+def iteration(e, eps, nb_pas, y, rng, n_fp, tol):
+    """Une itération de l'algo RMHMC : 
+    1) Tirage aléatoire d'une impulsion
+    2) nb_pas pas de leapfrog
+    3) Metropolis Hasting avec l'acceptation/rejet du sample . 
+    Renvoie (etat, accepte)."""
+    p0 = echantillonner_impulsion(e.F, rng)
+    H0 = energie_hamiltonienne(e.log_c, e.F, p0)
 
-    H_0 = energie_hamiltonienne(q_courant, p_0, log_cible_0, G_0)
-
-    q_prop = q_courant.copy()
-    p_prop = p_0.copy()
-
+    e_prop, p = e, p0
     for _ in range(nb_pas):
-        q_prop, p_prop, ok = pas_leapfrog_implicite(q_prop, p_prop, eps, y, h, n_fp=n_fp)
-        if not ok:
-            return q_courant.copy(), False
+        r = pas_leapfrog(e_prop, p, eps, y, n_fp, tol)
+        if r is None:
+            return e, False
+        e_prop, p = r
 
-    log_cible_prop, _ = eval_cible_et_grad(q_prop, y, h)
-    G_prop, _ = metrique_et_derivees_sv(q_prop[2], q_prop[1], q_prop[0], T)
-    H_prop = energie_hamiltonienne(q_prop, p_prop, log_cible_prop, G_prop)
+    H1 = energie_hamiltonienne(e_prop.log_c, e_prop.F, p)
 
-    if not np.isfinite(H_prop):
-        return q_courant.copy(), False
+    if not np.isfinite(H1):
+        DIAG["H_non_fini"] += 1
+        return e, False
 
-    log_alpha = min(0.0, -(H_prop - H_0))
-    if np.log(rng.random()) < log_alpha:
-        return q_prop, True
-
-    return q_courant.copy(), False
+    if rng.random() < min(1.0, float(np.exp(min(0.0, H0 - H1)))):
+        return e_prop, True
+    return e, False
 
 
-def rmhmc(rendements, trajectoire_h, parametres_initiaux, eps, nb_pas, nombre_iterations, n_fp=5, graine=None, afficher=True):
-    """Exécute la chaîne RMHMC et renvoie (chaine, trajectoires, log_cibles, acceptations)."""
+def rmhmc(rendements, etat_initial, eps, nb_pas, nombre_iterations, n_fp=12, tol=1e-7, graine=None, afficher=True):
+    """
+    Retourne :
+      chaine_params : (N+1, 3), ordre [beta, phi, sigma]
+      trajectoires  : (N+1, T), états latents h
+      log_cibles    : (N+1,)
+      acceptations  : (N,) booléen
+    """
     rng = np.random.default_rng(graine)
     y = np.asarray(rendements, dtype=float)
-    h = np.asarray(trajectoire_h, dtype=float)
     T = len(y)
+    q0 = np.asarray(etat_initial, dtype=float)
+    if q0.shape != (T + 3,):
+        raise ValueError(f"L'etat_initial doit avoir la forme ({T + 3},), reçu {q0.shape}.")
 
-    q_courant = np.array(parametres_initiaux, dtype=float)
-    log_cible_courante, _ = eval_cible_et_grad(q_courant, y, h)
-    if not np.isfinite(log_cible_courante):
-        raise ValueError("Les paramètres initiaux doivent être dans le domaine valide.")
+    e = etat_geometrique(q0, y)
+    if e is None:
+        raise ValueError("L'état initial est hors domaine, non défini positif, ou sa log-cible n'est pas finie.")
 
-    chaine = np.empty((nombre_iterations + 1, 3), dtype=float)
-    trajectoires = np.empty((nombre_iterations + 1, T), dtype=float)
-    log_cibles = np.empty(nombre_iterations + 1, dtype=float)
-    acceptations = np.zeros(nombre_iterations, dtype=bool)
+    DIAG.clear()
+    n = nombre_iterations
+    chaine = np.empty((n + 1, 3))
+    trajectoires = np.empty((n + 1, T))
+    log_cibles = np.empty(n + 1)
+    acceptations = np.zeros(n, dtype=bool)
 
-    chaine[0] = q_courant
-    trajectoires[0] = h
-    log_cibles[0] = log_cible_courante
+    def enregistrer(i, etat):
+        beta, phi, sigma, _ = depuis_espace_libre(etat.q[T:])
+        chaine[i] = (beta, phi, sigma)
+        trajectoires[i] = etat.q[:T]
+        log_cibles[i] = etat.log_c
 
-    for iteration in range(1, nombre_iterations + 1):
-        q_suivant, accepte = iteration_rmhmc(
-            q_courant=q_courant,
-            eps=eps,
-            nb_pas=nb_pas,
-            y=y,
-            h=h,
-            rng=rng,
-            n_fp=n_fp,
-        )
-        log_cible_suivante, _ = eval_cible_et_grad(q_suivant, y, h)
+    enregistrer(0, e)
+    for i in range(1, n + 1):
+        e, accepte = iteration(e, eps, nb_pas, y, rng, n_fp, tol)
+        acceptations[i - 1] = accepte
+        enregistrer(i, e)
+        if afficher and (i == 1 or i == n or i % 10 == 0):
+            b, f, s = chaine[i]
+            print(f"Itération {i} | accepté = {accepte} | [beta, phi, sigma] = [{b:.5f}, {f:.5f}, {s:.5f}]",
+                  flush=True)
 
-        q_courant = q_suivant
-        log_cible_courante = log_cible_suivante
-        acceptations[iteration - 1] = accepte
+    if afficher:
+        print(f"Taux d'acceptation : {acceptations.mean():.1%}", flush=True)
+        print(f"Causes de rejet : {dict(DIAG)}", flush=True)
 
-        chaine[iteration] = q_courant
-        trajectoires[iteration] = h
-        log_cibles[iteration] = log_cible_courante
-
-        if afficher and ((iteration) % 1000 == 0 or iteration == 1 or iteration == nombre_iterations):
-            print(f"Itération {iteration} | accepté = {accepte} | q = {q_courant}", flush=True)
-            
     return chaine, trajectoires, log_cibles, acceptations

@@ -5,127 +5,103 @@ from pathlib import Path
 import numpy as np
 
 from donnees import preparer_donnees
-from eval import afficher_et_sauvegarder_tableau, calculer_lignes_tableau
+from eval_fig7 import tracer_densites_rmhmc_audusd
+from eval_table8 import afficher_et_sauvegarder_ess_rmhmc, calculer_ess_rmhmc
+from integrator import etat_geometrique
 from rmhmc import rmhmc
+
+PARAMS_INIT = (0.90, 0.95, 0.24)  # ordre (beta, phi, sigma), identique à donnees.py
 
 
 def parser_arguments():
     parser = argparse.ArgumentParser(
-        description="Exécution RMHMC v1 (h fixe) sur série simulée ou AUD/USD"
+        description="RMHMC conjoint (h + paramètres) sur AUD/USD (Section 4.5)"
     )
-    parser.add_argument(
-        "--mode",
-        choices=["sim", "audusd"],
-        default="sim",
-        help="'sim' (protocole section 4.2 avec paramètres vrais) ou 'audusd' (données réelles)",
-    )
-    parser.add_argument(
-        "--test",
-        action="store_true",
-        help="Lance un test rapide (100 itérations, burn-in 5) au lieu de 20 000 / 1 000",
-    )
-    parser.add_argument(
-        "--iters",
-        type=int,
-        default=20000,
-        help="Nombre d'itérations en mode complet (défaut : 20000, section 4.2)",
-    )
-    parser.add_argument(
-        "--burn-in",
-        type=int,
-        default=1000,
-        help="Nombre d'échantillons écartés en burn-in en mode complet (défaut : 1000, section 4.2)",
-    )
-    parser.add_argument(
-        "--graine",
-        type=int,
-        default=0,
-        help="Graine aléatoire pour RMHMC",
-    )
+    parser.add_argument("--test", action="store_true", help="Test rapide (100 itérations, burn-in 5)")
+    parser.add_argument("--iters", type=int, default=10000, help="Nombre d'itérations")
+    parser.add_argument("--burn-in", type=int, default=1000, help="Itérations écartées")
+    parser.add_argument("--graine", type=int, default=0)
+    parser.add_argument("--eps", type=float, default=0.1, help="Pas leapfrog")
+    parser.add_argument("--nb-pas", type=int, default=40, help="Pas leapfrog par itération")
+    parser.add_argument("--n-fp", type=int, default=12, help="Itérations max de point fixe")
+    parser.add_argument("--tol", type=float, default=1e-7, help="Tolérance des points fixes")
+    parser.add_argument("--chemin-audusd", type=str, default=None)
+    parser.add_argument("--mode-graphe", choices=["kde", "hist"], default="hist")
     return parser.parse_args()
 
 
 def main():
     args = parser_arguments()
-
-    if args.test:
-        nombre_iterations = 100
-        burn_in = 5
-    else:
-        nombre_iterations = args.iters
-        burn_in = args.burn_in
-
-    if not (0 <= burn_in < nombre_iterations):
+    n, burn_in = (100, 5) if args.test else (args.iters, args.burn_in)
+    if not 0 <= burn_in < n:
         raise ValueError("Il faut 0 <= burn_in < nombre_iterations.")
+    if args.eps <= 0 or args.nb_pas < 1 or args.n_fp < 1 or args.tol <= 0:
+        raise ValueError("eps, nb_pas, n_fp et tol doivent être strictement positifs.")
 
-    y, h_fixe, valeurs_vraies, etiquette = preparer_donnees(
-        mode=args.mode,
+    y, etat_initial, _, etiquette = preparer_donnees(
         graine_init=args.graine,
+        chemin_audusd=args.chemin_audusd,
+        params_init=PARAMS_INIT,
     )
+    y = np.asarray(y, dtype=float)
+    etat_initial = np.asarray(etat_initial, dtype=float)
     T = len(y)
-    print(
-        f"Mode [{etiquette}] : {T} observations | iters={nombre_iterations}, burn_in={burn_in}",
-        flush=True,
-    )
 
-    # Ordre strict : q = [beta, sigma, phi]
-    q_depart = np.array([0.90, 0.24, 0.95], dtype=float)
+    # Contrôle de l'état initial avant de lancer la chaîne
+    print(f"Init : écart-type de h_0 = {etat_initial[:T].std():.3f}", flush=True)
+    if etat_geometrique(etat_initial, y) is None:
+        raise RuntimeError("État initial non exploitable (hors domaine, matrice G non Positive Définie ou cible non finie).")
 
-    # Début du chrono pour calculer ESS/s
-    t_debut = time.perf_counter()
+    print(f"Mode [{etiquette}] : T={T} | dim={T + 3} | iters={n}, burn_in={burn_in} | "
+          f"eps={args.eps}, nb_pas={args.nb_pas}, n_fp={args.n_fp}, tol={args.tol:.1e}", flush=True)
+
+    t0 = time.perf_counter()
     chaine, trajectoires, log_cibles, acceptations = rmhmc(
         rendements=y,
-        trajectoire_h=h_fixe,
-        parametres_initiaux=q_depart,
-        eps=0.05,
-        nb_pas=5,
-        nombre_iterations=nombre_iterations,
-        n_fp=5,
+        etat_initial=etat_initial,
+        eps=args.eps,
+        nb_pas=args.nb_pas,
+        nombre_iterations=n,
+        n_fp=args.n_fp,
+        tol=args.tol,
         graine=args.graine,
         afficher=True,
     )
-    duree_secondes = time.perf_counter() - t_debut
+    duree = time.perf_counter() - t0
 
-    dossier_resultats = Path(__file__).resolve().parent / "resultats"
-    dossier_resultats.mkdir(parents=True, exist_ok=True)
-    prefixe_base = f"v1_{etiquette}_iter{nombre_iterations}"
-    fichier_sortie = dossier_resultats / f"{prefixe_base}.npz"
+    dossier = Path(__file__).resolve().parent / "resultats"
+    dossier.mkdir(parents=True, exist_ok=True)
+    prefixe = f"v2_{etiquette}_iter{n}"
+    fichier = dossier / f"{prefixe}.npz"
+    np.savez(fichier, chaine=chaine, trajectoires=trajectoires, log_cibles=log_cibles,
+             acceptations=acceptations, etat_initial=etat_initial, duree_secondes=duree,
+             eps=args.eps, nb_pas=args.nb_pas, n_fp=args.n_fp, tol=args.tol, burn_in=burn_in)
 
-    np.savez(
-        fichier_sortie,
-        chaine=chaine,
-        trajectoires=trajectoires,
-        log_cibles=log_cibles,
-        acceptations=acceptations,
-        q_depart=q_depart,
-        h_fixe=h_fixe,
-        duree_secondes=duree_secondes,
-        valeurs_vraies=(
-            np.array([valeurs_vraies["b"], valeurs_vraies["sh"], valeurs_vraies["f"]])
-            if valeurs_vraies is not None
-            else None
-        ),
+    # chaine[i] est l'état après i itérations ; acceptations[i-1] correspond à l'itération i.
+    echantillons = chaine[burn_in + 1:]
+
+    print("-" * 55)
+    print(f"Sauvegardé dans : {fichier}")
+    print(f"Durée exécution : {duree:.2f} s")
+    print(f"Acceptation (post burn-in) : {acceptations[burn_in:].mean():.3f}")
+    print(f"Moyenne [beta, phi, sigma] : {echantillons.mean(axis=0)}")
+    print(f"Écart-type [beta, phi, sigma] : {echantillons.std(axis=0, ddof=1)}")
+
+    lignes_ess = calculer_ess_rmhmc(echantillons)
+    afficher_et_sauvegarder_ess_rmhmc(
+        lignes=lignes_ess,
+        dossier_sortie=dossier,
+        prefixe=f"ess_{prefixe}",
+        titre="ESS RMHMC - AUD/USD (v2 joint)",
     )
 
-    echantillons = chaine[burn_in:]
-    print("-" * 50)
-    print(f"Sauvegardé dans : {fichier_sortie}")
-    print(f"Durée exécution : {duree_secondes:.2f} s")
-    print(f"Acceptation (post burn-in) : {acceptations[burn_in:].mean():.3f}", flush=True)
-    print(f"Moyenne [beta, sigma, phi] : {echantillons.mean(axis=0)}", flush=True)
-    print(f"Écart-type [beta, sigma, phi] : {echantillons.std(axis=0, ddof=1)}", flush=True)
-
-    lignes = calculer_lignes_tableau(
-        echantillons=echantillons,
-        duree_secondes=duree_secondes,
-        valeurs_vraies=valeurs_vraies,
+    chemin_fig = tracer_densites_rmhmc_audusd(
+        echantillons_rmhmc=echantillons,
+        dossier_sortie=dossier,
+        nom_fichier=f"densites_{prefixe}.png",
+        mode=args.mode_graphe,
     )
-    afficher_et_sauvegarder_tableau(
-        lignes=lignes,
-        dossier_sortie=dossier_resultats,
-        prefixe=f"tableau_{prefixe_base}",
-        titre=f"Experiment ({etiquette.upper()}, v1 h-fixed): Posterior Moments",
-    )
+    print(f"Densités sauvegardées dans : {chemin_fig}")
 
 
 if __name__ == "__main__":

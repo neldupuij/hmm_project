@@ -1,91 +1,98 @@
-import numpy as np
+"""
+Formules du modèles SV : 
 
-def log_vraisemblance_complete_et_grad(beta, sigma, phi, y, h):
+Modèle : y_t = beta exp(h_t/2) eps_t, h_0 ~ N(0, sigma^2/(1-phi^2)), h_t = phi h_{t-1} + sigma eta_t.
+Priors (éq. 52) : p(beta) ∝ exp(beta), (phi+1)/2 ~ Beta(20, 1.5), sigma^2 ~ Inv-chi2(10, 0.05).
+
+Log-cible conjointe log pi(q) = log p(y, h, theta) + log|J|, et son gradient en q.
+
+q = [h_0..h_{T-1}, u_beta, u_phi, u_sigma], u = (log beta, atanh phi, log sigma).
+
+"""
+
+import numpy as np
+from sv_geometry import depuis_espace_libre, log_jacobien_et_grad
+
+LOG2PI = np.log(2 * np.pi)
+A_PHI, B_PHI = 20, 1.5
+NU, S2 = 10, 0.05
+
+
+def log_observation_et_grad(h, beta, y):
     """
-    Log p(y, h | beta, sigma, phi) et dérivées par rapport à [beta, sigma, phi].
-    Modèle : y_t = beta * exp(h_t / 2) * eps_t, h_{t+1} = phi * h_t + eta_{t+1}.
+    Terme d'observation : log p(y | h, beta)
+    Retourne la valeur et les gradients.
+    """
+    z = y * y * np.exp(-h) / beta ** 2
+    valeur = -0.5 * np.sum(LOG2PI + 2 * np.log(beta) + h + z)
+    grad_h = -0.5 + 0.5 * z
+    grad_beta = (np.sum(z) - len(y)) / beta
+    return valeur, grad_h, grad_beta
+
+
+def log_latent_et_grad(h, phi, sigma):
+    """
+    Terme latent : log p(h | phi, sigma)
+    Retourne la valeur et les gradients.
+    """
+    T = len(h)
+    s2 = sigma ** 2
+    v0 = s2 / (1 - phi ** 2)
+    innov = h[1:] - phi * h[:-1]
+    ss = innov @ innov
+
+    valeur = (-0.5 * (LOG2PI + np.log(v0) + h[0] ** 2 / v0)
+              - 0.5 * (T - 1) * (LOG2PI + 2 * np.log(sigma))
+              - 0.5 * ss / s2)
+
+    grad_h = np.zeros(T)
+    grad_h[0] = -h[0] / v0
+    grad_h[:-1] += phi * innov / s2
+    grad_h[1:] += -innov / s2
+
+    grad_phi = (-phi / (1 - phi ** 2)
+                + phi * h[0] ** 2 / s2
+                + (innov @ h[:-1]) / s2)
+    grad_sigma = -T / sigma + (h[0] ** 2 * (1 - phi ** 2) + ss) / sigma ** 3
+    return valeur, grad_h, grad_phi, grad_sigma
+
+
+def log_prior_et_grad(beta, phi, sigma):
+    """
+    Terme du prior log p(beta, phi, sigma) selon l'éq. (52), constantes omises.
+    Renvoie la valeur du prior et son gradient en [beta, phi, sigma].
+    """
+    valeur = (beta
+              + (A_PHI - 1) * np.log((1 + phi) / 2.0)
+              + (B_PHI - 1) * np.log((1 - phi) / 2.0)
+              - (NU + 1.0) * np.log(sigma) - 0.5 * NU * S2 / sigma ** 2)
+    grad = np.array([
+        1.0,
+        (A_PHI - 1.0) / (1.0 + phi) - (B_PHI - 1.0) / (1.0 - phi),
+        -(NU + 1.0) / sigma + NU * S2 / sigma ** 3,
+    ])
+    return valeur, grad
+
+
+def log_cible_et_grad(q, y):
+    """
+    Assemble observation, latent, prior et le Jacobien.
+    Renvoie la valeur de la log_cible et le gradient avec grad de taille T + 3, en coordonnées libres.
     """
     T = len(y)
+    h, u = q[:T], q[T:]
+    beta, phi, sigma, jac = depuis_espace_libre(u)
 
-    # 1) Observation : y_t | h_t, beta ~ N(0, beta^2 * exp(h_t))
-    # log p(y_t | h_t, beta) = -0.5 * (log(2*pi) + 2*log(beta) + h_t + y_t^2 / (beta^2 * exp(h_t)))
-    exp_neg_h = np.exp(-h)
-    inv_beta2 = 1.0 / (beta ** 2)
-    log_p_y = -0.5 * np.sum(
-        np.log(2.0 * np.pi) + 2.0 * np.log(beta) + h + (y ** 2) * inv_beta2 * exp_neg_h
-    )
-    dlog_y_dbeta = -T / beta + float(np.sum((y ** 2) * exp_neg_h)) / (beta ** 3)
+    v_obs, gh_obs, gbeta_obs = log_observation_et_grad(h, beta, y)
+    v_lat, gh_lat, gphi_lat, gsigma_lat = log_latent_et_grad(h, phi, sigma)
+    v_pri, gtheta_pri = log_prior_et_grad(beta, phi, sigma)
+    # Ajout du jacobien pour compenser la transformation dans l'espace libre
+    v_jac, gu_jac = log_jacobien_et_grad(u)
 
-    # 2) État latent h : h_1 ~ N(0, sigma^2 / (1 - phi^2)), h_{t+1} | h_t ~ N(phi * h_t, sigma^2)
-    one_m_phi2 = 1.0 - phi ** 2
-    inv_sigma2 = 1.0 / (sigma ** 2)
+    # Gradient en theta, puis passage en u par dtheta/du = jac
+    gtheta = np.array([gbeta_obs, gphi_lat, gsigma_lat]) + gtheta_pri
+    gu = gtheta * jac + gu_jac
 
-    # Terme initial t = 0 (indice Python 0)
-    var_h0 = (sigma ** 2) / one_m_phi2
-    log_p_h0 = -0.5 * (np.log(2.0 * np.pi) + np.log(var_h0) + (h[0] ** 2) / var_h0)
-
-    # Transitions t = 1..T-1 (indices Python 0..T-2 -> 1..T-1)
-    innov = h[1:] - phi * h[:-1]
-    log_p_ht = -0.5 * (T - 1) * (np.log(2.0 * np.pi) + 2.0 * np.log(sigma)) - 0.5 * inv_sigma2 * float(np.sum(innov ** 2))
-
-    log_L = float(log_p_y + log_p_h0 + log_p_ht)
-
-    # Dérivées par rapport à sigma (indice 1)
-    dlog_h0_dsigma = -1.0 / sigma + ((h[0] ** 2) * one_m_phi2) / (sigma ** 3)
-    dlog_ht_dsigma = -(T - 1) / sigma + float(np.sum(innov ** 2)) / (sigma ** 3)
-    dlog_L_dsigma = dlog_h0_dsigma + dlog_ht_dsigma
-
-    # Dérivées par rapport à phi (indice 2)
-    dlog_h0_dphi = phi / one_m_phi2 - (phi * (h[0] ** 2)) / ((sigma ** 2) * one_m_phi2)
-    dlog_ht_dphi = inv_sigma2 * float(np.sum(innov * h[:-1]))
-    dlog_L_dphi = dlog_h0_dphi + dlog_ht_dphi
-
-    grad_L = np.array([dlog_y_dbeta, dlog_L_dsigma, dlog_L_dphi], dtype=float)
-    return log_L, grad_L
-
-
-def log_prior_et_grad(beta, sigma, phi):
-    """
-    Log p(beta, sigma, phi) et dérivées dans l'ordre [beta, sigma, phi].
-    À ajuster selon les priors exacts définis dans la section 3.4 du papier.
-    """
-    if beta <= 0.0 or sigma <= 0.0 or abs(phi) >= 1.0:
-        return -np.inf, np.array([np.nan, np.nan, np.nan], dtype=float)
-
-    # Exemple générique de priors positifs/bornés (vérifier les hyperparamètres du papier)
-    log_p = 0.0
-    grad_p = np.zeros(3, dtype=float)
-    return log_p, grad_p
-
-def eval_cible_et_grad(q, y, h):
-    """Retourne eval_cible_et_grad(q) pour q = [beta, sigma, phi]."""
-    beta, sigma, phi = float(q[0]), float(q[1]), float(q[2])
-    if beta <= 0.0 or sigma <= 0.0 or abs(phi) >= 1.0:
-        return -np.inf, np.zeros(3)
-
-    log_L, grad_L = log_vraisemblance_complete_et_grad(beta, sigma, phi, y, h)
-    log_P, grad_P = log_prior_et_grad(beta, sigma, phi)
-    return log_L + log_P, grad_L + grad_P
-
-
-def simuler_sv(T, beta_true, phi_true, sigma_true, rng):
-    """
-    Simule une série temporelle avec le modèle pour l'expérience de la Section 4.2.
-    """
-    if abs(phi_true) >= 1.0 or beta_true <= 0.0 or sigma_true <= 0.0:
-        raise ValueError("Paramètres SV invalides : beta > 0, sigma > 0, |phi| < 1.")
-
-    h = np.zeros(T, dtype=float)
-    y = np.zeros(T, dtype=float)
-
-    var_h0 = (sigma_true ** 2) / (1.0 - phi_true ** 2)
-    h[0] = rng.normal(0.0, np.sqrt(var_h0))
-
-    eps = rng.standard_normal(T)
-    eta = rng.standard_normal(T - 1)
-
-    for t in range(1, T):
-        h[t] = phi_true * h[t - 1] + sigma_true * eta[t - 1]
-
-    y = beta_true * np.exp(0.5 * h) * eps
-    return y, h
+    grad = np.concatenate([gh_obs + gh_lat, gu])
+    valeur = v_obs + v_lat + v_pri + v_jac
+    return valeur, grad
