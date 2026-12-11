@@ -1,0 +1,281 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{babel}
+\babelprovide[import,main]{french}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,xcolor,enumitem,float}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!60!black]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\newtcolorbox{resume}[1][]{colback=blue!4,colframe=blue!50!black,fonttitle=\bfseries,title={#1},breakable}
+\newtcolorbox{attention}[1][]{colback=red!4,colframe=red!60!black,fonttitle=\bfseries,title={#1},breakable}
+\newtcolorbox{decision}[1][]{colback=green!4,colframe=green!40!black,fonttitle=\bfseries,title={#1},breakable}
+\lstset{language=Python,basicstyle=\ttfamily\footnotesize,frame=single,backgroundcolor=\color{gray!5},
+breaklines=true,columns=fullflexible,showstringspaces=false,
+literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ê}{{\^e}}1 {ç}{{\c c}}1}
+
+\title{\textbf{Fiche explicative --- notebook 02 : bonus}\\[0.2em]
+\large PMMH sur le DAX et modèle SV bivarié, avec la bibliothèque \texttt{particles}}
+\date{Décembre 2026}
+\author{}
+
+\begin{document}
+\maketitle
+
+\begin{resume}[En une phrase]
+Le notebook \texttt{02\_bonus\_dax\_bivarie.ipynb} applique au DAX (question 2) puis à un modèle SV bivarié AUD/USD + NZD/USD (question 3) la même démarche que l'analyse AUD/USD du dossier \texttt{rendu\_PMH/}, en utilisant la bibliothèque \texttt{particles} de N.~Chopin pour les filtres et le PMMH. \textbf{Rien n'a été poussé sur GitHub} : tout est à relire et à valider ensemble avant. Le notebook a été exécuté en entier sur les vraies données : les chiffres de cette fiche sont ceux qu'il affiche.
+\end{resume}
+
+\tableofcontents
+
+%======================================================
+\section{Ce qui a été fait, et ce qui reste à faire}
+\begin{center}\small
+\begin{tabular}{p{5.2cm}p{2.6cm}p{6.8cm}}\toprule
+Élément & État & Remarque\\\midrule
+Prior du papier écrite avec \texttt{particles} & fait, validé & on retrouve les résultats AUD/USD du dossier \texttt{rendu\_PMH/} (section~\ref{sec:validation})\\
+Partie A : DAX & fait, convergé & $\widehat R\le1{,}011$, ESS $>2\,000$ (section~\ref{sec:resA})\\
+Partie B : bivarié & fait, en deux passages & le premier n'a pas convergé, le second corrige (section~\ref{sec:resB})\\
+Comparaison VB ou RMHMC & à faire & notebook séparé (section~\ref{sec:suite})\\
+Push sur GitHub & non & après validation commune (section~\ref{sec:checklist})\\\bottomrule
+\end{tabular}
+\end{center}
+
+Les données (DAX de Yahoo Finance, AUD/USD et NZD/USD de FRED) sont fournies dans \texttt{bonus/data/} : le notebook n'a pas besoin d'Internet pour être relancé. Les figures et les tirages sont dans \texttt{bonus/figures\_bonus/}.
+
+%======================================================
+\section{Organisation du notebook}
+\begin{center}\small
+\begin{tabular}{lp{11cm}}\toprule
+Section & Contenu\\\midrule
+0.1 & La prior du papier écrite avec \texttt{particles}\\
+0.2 & Fonctions communes : filtre, étude de variance, PMMH, diagnostics ($\widehat R$, ESS)\\
+0.3 & Téléchargement des données (FRED, Yahoo Finance), mises en cache dans \texttt{data/}\\
+0.4 & Validation sur l'AUD/USD contre les résultats du dossier \texttt{rendu\_PMH/}\\
+A.1--A.7 & DAX : données, pilote, choix du filtre et de $N$, échelle, 10 chaînes, diagnostics, comparaison avec l'AUD/USD\\
+B.1--B.5 & SV bivarié : modèle, données, pilote et choix de $N$, premier passage (non convergé), second passage et résultats\\\bottomrule
+\end{tabular}
+\end{center}
+Les figures et les sorties (CSV, tirages \texttt{.npz}) sont écrites dans \texttt{figures\_bonus/}, avec un préfixe qui rappelle la section (\texttt{A3\_\ldots}, \texttt{B4\_\ldots}).
+
+\textbf{Où placer le notebook :} dans un dossier \texttt{bonus/} à côté de \texttt{rendu\_PMH/} et \texttt{rhmc/} dans le dépôt. Il va alors chercher automatiquement \texttt{../rhmc/aud\_usd\_fred.csv} et \texttt{../rendu\_PMH/code/\allowbreak mesures\_finales/\allowbreak tirages\_parametres.npz} (créé en lançant \texttt{verifier\_monte\_carlo.py}) pour la validation et les comparaisons. Ailleurs, il fonctionne aussi, mais sans ces comparaisons.
+
+\textbf{Mode test :} \texttt{MODE\_TEST = True} (cellule des réglages) fait tourner tout le notebook en quelques minutes avec des réglages minuscules, pour vérifier que l'installation fonctionne. Les résultats ne sont alors pas interprétables.
+
+%======================================================
+\section{Choix repris de l'analyse AUD/USD}
+Pour que les résultats soient comparables, tout ce qui a été décidé dans \texttt{rendu\_PMH/} est conservé :
+\begin{center}\small
+\begin{tabular}{p{4.5cm}p{10cm}}\toprule
+Choix & Valeur\\\midrule
+Données & log-rendements \textbf{centrés et réduits} (le papier donne un écart-type de 1,00) ; hebdomadaires du \textbf{mardi} pour les taux de change\\
+Prior & équation 75 du papier : $p(\beta)\propto1/\beta$, $(\phi+1)/2\sim\mathrm{Beta}(20,1.5)$, $\sigma_\eta^2\sim\mathrm{IG}(5,0.25)$\\
+Critère pour $N$ & variance maximale de $\log\widehat L$ sur les triplets du pilote $<0{,}30$\\
+Échelle de la marche aléatoire & choisie par la MSJD (recommandation du cours)\\
+Chaînes finales & 10 chaînes de 5\,000 itérations, dont 1\,000 de chauffe, graines distinctes\\
+Diagnostics & traces, densités, moyennes par chaîne, $\widehat R$, ESS, écart-type entre chaînes\\\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================
+\section{Pourquoi et comment utiliser \texttt{particles}}
+\subsection{Ce que fournit la bibliothèque}
+\begin{itemize}[nosep]
+\item \texttt{ssm.StochVol} : le modèle SV univarié, avec la proposition de Pitt \& Shephard déjà codée ;
+\item \texttt{ssm.Bootstrap}, \texttt{ssm.GuidedPF}, \texttt{ssm.AuxiliaryPF} : les trois formalismes de Feynman--Kac du cours ;
+\item \texttt{particles.SMC} : le moteur du filtre (rééchantillonnage systématique, rééchantillonnage adaptatif quand l'ESS passe sous $N/2$) ; \texttt{alg.logLt} donne $\log\widehat L_T$ ;
+\item \texttt{mcmc.PMMH} : l'algorithme 2 du papier, en version fixe ou adaptative.
+\end{itemize}
+Avantages : c'est la bibliothèque du professeur (cohérence avec le cours), les filtres sont testés, et il suffit d'écrire le modèle (pour le bivarié) et la prior.
+
+\subsection{Paramétrisation}
+\texttt{particles} écrit $X_t=\mu+\rho(X_{t-1}-\mu)+\sigma U_t$ et $Y_t\mid X_t\sim\mathcal N(0,e^{X_t})$, donc
+\[
+\boxed{\mu=2\log\beta,\qquad\rho=\phi,\qquad\sigma=\sigma_\eta.}
+\]
+Le notebook travaille dans cette paramétrisation et convertit à la fin vers $(\beta,\phi,\sigma_\eta)$ avec la fonction \texttt{vers\_papier}.
+
+\subsection{La prior}
+\begin{lstlisting}
+prior_uni = dists.StructDist({
+    "mu":    dists.FlatNormal(),                                  # p(beta) propto 1/beta
+    "rho":   dists.LinearD(dists.Beta(20.0, 1.5), a=2.0, b=-1.0), # (phi+1)/2 ~ Beta(20, 1.5)
+    "sigma": SqrtD(dists.InvGamma(5.0, 0.25)),                    # sigma^2 ~ IG(5, 0.25)
+})
+\end{lstlisting}
+\begin{itemize}[nosep]
+\item \textbf{$\beta$} : $p(\beta)\propto1/\beta$ équivaut à une loi plate sur $\log\beta$, donc sur $\mu=2\log\beta$. \texttt{FlatNormal} a une densité constante : c'est exactement cette prior impropre.
+\item \textbf{$\phi$} : si $X\sim\mathrm{Beta}(20,1.5)$, alors $\phi=2X-1$. \texttt{LinearD} gère la transformation et son jacobien.
+\item \textbf{$\sigma_\eta$} : la prior porte sur $\sigma^2$, mais \texttt{particles} a besoin d'une loi sur $\sigma$. La classe \texttt{SqrtD} (définie dans le notebook) donne la loi de $\sigma=\sqrt{\sigma^2}$ : densité $p_{\sigma^2}(\sigma^2)\times 2\sigma$. Le facteur $2\sigma$ est le jacobien ; l'oublier changerait la prior.
+\end{itemize}
+\textbf{Attention :} \texttt{StructDist} range les paramètres par ordre alphabétique. Le notebook construit donc les triplets à partir de noms (fonction \texttt{struct\_biv}) pour éviter toute erreur d'ordre.
+
+\subsection{Validation}\label{sec:validation}
+Sur l'AUD/USD (522 rendements du mardi, standardisés), un PMMH adaptatif court avec \texttt{particles} (filtre bootstrap, $N=256$, 1\,500 itérations) donne :
+\begin{center}\small
+\begin{tabular}{lccc}\toprule
+& $\beta$ & $\phi$ & $\sigma_\eta$\\\midrule
+Dossier \texttt{rendu\_PMH/} (code de l'équipe, filtre guidé, 10 chaînes) & 0,944 & 0,941 & 0,192\\
+\texttt{particles} (ce notebook, une chaîne courte) & 0,944 & 0,944 & 0,192\\\bottomrule
+\end{tabular}
+\end{center}
+Les deux implémentations concordent : notre écriture du modèle et de la prior dans \texttt{particles} est correcte. La section 0.4 du notebook refait ce contrôle.
+
+%======================================================
+\section{Partie A : le DAX}
+\subsection{Données}
+Le papier annonce des rendements journaliers « du 3 janvier 2000 au 17 mai 2001 » et $T=1000$. C'est incohérent : la période ne compte qu'environ 350 jours de bourse. Le notebook propose deux options (\texttt{OPTION\_DAX}) :
+\begin{itemize}[nosep]
+\item \texttt{"1000\_obs"} (par défaut) : les 1000 derniers rendements se terminant le 17 mai 2001, de juillet 1997 à mai 2001, ce qui respecte $T=1000$ ;
+\item \texttt{"periode"} : la période annoncée, avec environ 350 rendements.
+\end{itemize}
+Source : Yahoo Finance, symbole \texttt{\^{}GDAXI}, via \texttt{yfinance}.
+
+\subsection{Les étapes, et ce qu'il faut regarder}
+\begin{enumerate}
+\item \textbf{Run pilote (A.2).} PMMH \emph{adaptatif} de \texttt{particles} (la covariance de la marche aléatoire est apprise en route), filtre bootstrap, $N=256$, 2\,000 itérations. Il sert seulement à savoir où se trouve la posterior ; ses tirages ne font pas partie des résultats.
+\item \textbf{Choix du filtre et de $N$ (A.3).} En 5 triplets tirés du pilote, pour chaque filtre et chaque $N\in\{64,\dots,1024\}$, 50 répétitions du filtre : on mesure $\mathrm{Var}(\log\widehat L)$. On garde le couple (filtre, $N$) \emph{le plus rapide} parmi ceux dont la variance maximale est sous 0,30.\\
+\emph{À regarder :} sur la figure log-log, une pente d'environ $-1$ (variance en $1/N$) signale un filtre sain ; une courbe plate ou erratique signale une variance énorme ou infinie.
+\item \textbf{Échelle de la marche aléatoire (A.4).} Covariance $\lambda^2\cdot\frac{2.38^2}{3}\widehat\Sigma_{\text{pilote}}$, avec $\lambda\in\{0{,}5;1;1{,}5;2\}$ testés sur 1\,000 itérations ; on garde la plus grande MSJD.
+\item \textbf{Chaînes finales (A.5).} 10 chaînes indépendantes, en parallèle, partant de 10 triplets différents du pilote, marche aléatoire \emph{fixe} (non adaptative) : l'algorithme est alors exactement l'algorithme 2 du papier.
+\item \textbf{Diagnostics (A.6).} Avant d'interpréter : traces superposées sans plateau, $\widehat R<1{,}01$, écart-type entre chaînes petit devant l'écart-type a posteriori, ESS de plusieurs centaines.
+\item \textbf{Comparaison (A.7).} Densités du DAX superposées à celles de l'AUD/USD, et comparaison avec la figure~8 du papier.
+\end{enumerate}
+
+\subsection{Résultats}\label{sec:resA}
+\textbf{Choix du filtre et de $N$.} Variance maximale de $\log\widehat L$ sur les 5 triplets du pilote (50 répétitions chacun) et durée moyenne d'un filtre :
+\begin{center}\small
+\begin{tabular}{lcccccc}\toprule
+& \multicolumn{3}{c}{$\max\mathrm{Var}(\log\widehat L)$} & \multicolumn{3}{c}{secondes par filtre}\\\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+$N$ & Bootstrap & Guidé & Auxiliaire & Bootstrap & Guidé & Auxiliaire\\\midrule
+256 & 0,684 & 0,539 & 0,562 & 0,13 & 0,35 & 0,38\\
+512 & \textbf{0,299} & 0,245 & 0,253 & \textbf{0,15} & 0,39 & 0,49\\
+1024 & 0,163 & 0,135 & 0,152 & 0,19 & 0,46 & 0,48\\\bottomrule
+\end{tabular}
+\end{center}
+Les trois filtres fonctionnent sur le vrai DAX (variance en $1/N$) et passent tous le seuil à $N=512$. Le guidé et l'auxiliaire ont une variance un peu plus faible, mais coûtent 2,5 à 3 fois plus cher : à précision égale, le bootstrap est le plus économique. \textbf{Retenu : bootstrap, $N=512$.} (Sur des séries simulées, l'auxiliaire de \texttt{particles} s'était effondré ; ce n'est pas le cas sur le DAX réel.)
+
+\textbf{Échelle.} $\lambda=1$ donne la plus grande MSJD (0,90 contre 0,57 pour $\lambda=0{,}5$ et 0,65 pour $\lambda=1{,}5$), avec 28\,\% d'acceptation : proche de la règle $2{,}38^2/d$.
+
+\textbf{Loi a posteriori} (10 chaînes de 5\,000 itérations, 1\,000 de chauffe, figure \texttt{A6\_diagnostics\_dax.png}) :
+\begin{center}\small
+\begin{tabular}{lcccccc}\toprule
+& moyenne & IC 95\,\% & é.-t. a post. & é.-t. entre chaînes & $\widehat R$ & ESS\\\midrule
+$\beta$ & 0,901 & [0,760 ; 1,057] & 0,086 & 0,009 & 1,011 & 2\,292\\
+$\phi$ & 0,959 & [0,927 ; 0,983] & 0,014 & 0,001 & 1,006 & 2\,516\\
+$\sigma_\eta$ & 0,179 & [0,139 ; 0,229] & 0,023 & 0,002 & 1,003 & 3\,149\\\bottomrule
+\end{tabular}
+\end{center}
+Les chaînes ont convergé : $\widehat R$ proches de 1, ESS de plusieurs milliers, écart-type entre chaînes dix fois plus petit que l'écart-type a posteriori (la variabilité Monte Carlo demandée par le professeur est donc négligeable devant l'incertitude a posteriori). Chaque chaîne a pris 10 à 13 minutes.
+
+\subsection{Interprétation}
+Comparaison avec l'AUD/USD univarié de \texttt{rendu\_PMH/} ($\beta=0{,}944$, $\phi=0{,}941$, $\sigma_\eta=0{,}192$) :
+\begin{itemize}[nosep]
+\item $\beta$ proche de 1 pour les deux séries : c'est mécanique, puisque les données sont standardisées ; l'intervalle est plus large pour le DAX car une volatilité plus persistante rend son niveau moyen moins bien déterminé.
+\item $\phi$ se lit en nombre de périodes : un jour pour le DAX, une semaine pour l'AUD/USD. À persistance égale dans le temps calendaire, le $\phi$ journalier serait plus proche de 1 ; on trouve 0,959 pour le DAX contre 0,941 pour l'AUD/USD hebdomadaire, une demi-vie de 17 jours de bourse contre 11 semaines : en temps calendaire, la volatilité du DAX est donc \emph{moins} persistante.
+\item $\sigma_\eta$ est voisin pour les deux séries (0,18 contre 0,19) ; ramené à la même durée (5 jours de bourse $\approx$ une semaine), le choc cumulé du DAX est plus gros, ce qui est cohérent avec les crises de la période (Asie 1997, Russie 1998, bulle internet 2000--2001).
+\end{itemize}
+
+%======================================================
+\section{Partie B : le modèle SV bivarié}
+\subsection{Le modèle}
+\[
+y_t=\begin{pmatrix}e^{h_{1t}/2}&0\\0&e^{h_{2t}/2}\end{pmatrix}\varepsilon_t,\quad
+\varepsilon_t\sim\mathcal N\!\left(0,\begin{pmatrix}1&\rho\\\rho&1\end{pmatrix}\right),\qquad
+h_{it}=\mu_i+\phi_i(h_{i,t-1}-\mu_i)+\sigma_i\eta_{it}.
+\]
+C'est le modèle de la section~2.2 du papier avec $p=1$ et $\Phi$, $\Sigma_\eta$ diagonales : 7 paramètres. Le papier présente ce modèle mais \textbf{ne fait aucune expérience avec} : c'est un apport au-delà du papier.
+
+\subsection{Implémentation}
+\begin{itemize}[nosep]
+\item \texttt{particles} contient une classe \texttt{MVStochVol}, mais ses paramètres sont des matrices, que \texttt{mcmc.PMMH} ne sait pas échantillonner. Le notebook définit donc une petite classe \texttt{BivSV} à paramètres scalaires, avec trois méthodes : \texttt{PX0} (loi stationnaire de $h_0$), \texttt{PX} (dynamique) et \texttt{PY} (loi gaussienne bivariée des rendements).
+\item \textbf{Prior :} celle du papier pour chaque série, et $\rho\sim\mathcal U(-1,1)$.
+\item \textbf{Filtre :} bootstrap uniquement (un filtre guidé bivarié demanderait d'écrire une proposition en dimension 2).
+\item \textbf{Réglages :} même logique qu'en partie A ; grille de $N$ plus haute ($256$ à $2048$), car l'état est en dimension 2 ; marche aléatoire à $\frac{2.38^2}{7}\widehat\Sigma_{\text{pilote}}$ ; 4 chaînes, en deux passages (section~\ref{sec:resB}).
+\end{itemize}
+
+\subsection{Données}
+AUD/USD et NZD/USD (FRED \texttt{DEXUSAL} et \texttt{DEXUSNZ}), hebdomadaires (mardi), janvier 1994 -- décembre 2003, standardisées. Les deux monnaies sont très liées : $\rho$ devrait être fortement positif.
+
+\subsection{Résultats}\label{sec:resB}
+\textbf{Choix de $N$.} Avec le bootstrap, la variance maximale de $\log\widehat L$ vaut 0,64 à $N=512$, 0,25 à $N=1024$ et 0,16 à $N=2048$ : \textbf{$N=1024$}, soit deux fois plus que pour le DAX univarié alors que la série est deux fois plus courte (l'état est en dimension 2).
+
+\textbf{Premier passage : non convergé.} 4 chaînes de 4\,000 itérations, marche aléatoire calibrée sur le pilote. Une chaîne est restée vers $\phi_{\text{AUD}}\approx0{,}6$, les autres vers 0,8 : $\widehat R(\phi_{\text{AUD}})=1{,}80$, ESS $=28$. La covariance du pilote sous-estimait l'étalement de $\phi_{\text{AUD}}$, donc les pas étaient trop courts dans cette direction. Ces chiffres ne sont pas utilisés comme résultats (figure \texttt{B4\_diagnostics\_biv.png}, gardée pour la présentation : c'est un bon exemple de diagnostic qui sauve d'une conclusion fausse).
+
+\textbf{Second passage.} Le premier passage sert de second pilote : covariance ré-estimée sur ses 4 chaînes, départs dispersés (quantiles 5\,\% à 95\,\% de $\phi_{\text{AUD}}$), 4 chaînes de 12\,000 itérations dont 2\,000 de chauffe, acceptation 19 à 21\,\% (figure \texttt{B5\_diagnostics\_biv.png}) :
+\begin{center}\small
+\begin{tabular}{lcccccc}\toprule
+& moyenne & IC 95\,\% & é.-t. a post. & é.-t. entre chaînes & $\widehat R$ & ESS\\\midrule
+$\beta_{\text{AUD}}$ & 0,957 & [0,872 ; 1,041] & 0,044 & 0,002 & 1,003 & 902\\
+$\beta_{\text{NZD}}$ & 0,915 & [0,748 ; 1,141] & 0,111 & 0,015 & 1,021 & 304\\
+$\phi_{\text{AUD}}$ & 0,831 & [0,566 ; 0,940] & 0,098 & 0,015 & 1,020 & 186\\
+$\phi_{\text{NZD}}$ & 0,952 & [0,900 ; 0,987] & 0,022 & 0,002 & 1,009 & 285\\
+$\sigma_{\text{AUD}}$ & 0,200 & [0,145 ; 0,275] & 0,034 & 0,004 & 1,007 & 285\\
+$\sigma_{\text{NZD}}$ & 0,182 & [0,134 ; 0,251] & 0,030 & 0,003 & 1,006 & 452\\
+$\rho$ & 0,745 & [0,703 ; 0,785] & 0,021 & 0,001 & 1,002 & 1\,449\\\bottomrule
+\end{tabular}
+\end{center}
+Tous les $\widehat R$ passent de 1,04--1,80 à 1,02 au plus, et l'ESS de $\phi_{\text{AUD}}$ passe de 28 à 186. \textbf{C'est acceptable, mais pas parfait} : trois paramètres restent un peu au-dessus du seuil strict de 1,01, et les traces de $\phi_{\text{AUD}}$ montrent encore des excursions lentes vers les petites valeurs. Pour aller plus loin : chaînes plus longues, ou marche aléatoire sur $\mathrm{logit}((\phi+1)/2)$ et $\log\sigma$ (loi plus symétrique, plus facile à explorer).
+
+\subsection{Interprétation}
+\begin{itemize}[nosep]
+\item \textbf{$\rho=0{,}745$}, très précis : les chocs de rendement AUD et NZD sont fortement liés (la corrélation empirique des rendements standardisés vaut 0,756).
+\item \textbf{Les marges AUD changent par rapport à l'univarié} (figure \texttt{B5\_aud\_uni\_vs\_biv.png}) : $\sigma_\eta$ est presque identique (0,200 contre 0,192), mais $\phi_{\text{AUD}}$ baisse (0,83 contre 0,94) avec une longue queue à gauche, et $\beta_{\text{AUD}}$ est plus précis. Explication proposée : avec $\rho$ élevé, une partie des gros rendements AUD est « expliquée » par le choc commun visible sur le NZD, et le modèle a moins besoin d'une volatilité AUD très persistante. Mais le modèle impose des volatilités \emph{indépendantes} : s'il existe en réalité un facteur de volatilité commun, ce modèle ne peut pas le représenter, et le $\phi$ de l'une des séries en pâtit. C'est l'argument pour l'extension avec corrélation entre $\eta_{1t}$ et $\eta_{2t}$ ou $\Phi$ plein.
+\item Le mélange est nettement plus difficile qu'en univarié (7 paramètres, une seule marche aléatoire) : c'est exactement la limite du PMMH soulignée par le papier quand la dimension augmente.
+\end{itemize}
+
+%======================================================
+\section{Temps de calcul}
+Mesuré sur 2 cœurs (\texttt{particles} est en Python pur : un filtre sur le DAX prend 0,15~s avec le bootstrap, 0,4 à 0,5~s avec le guidé ou l'auxiliaire).
+\begin{center}\small
+\begin{tabular}{lr}\toprule
+Étape & Durée\\\midrule
+A.2 pilote (2\,000 itérations) & 4 min\\
+A.3 étude de variance (3 filtres $\times$ 5 valeurs de $N$ $\times$ 5 triplets $\times$ 50) & 10 min\\
+A.5 10 chaînes de 5\,000 itérations & 58 min\\
+B.3 pilote bivarié et choix de $N$ & 18 min\\
+B.4 premier passage (4 $\times$ 4\,000) & 20 min\\
+B.5 second passage (4 $\times$ 12\,000) & 56 min\\\bottomrule
+\end{tabular}
+\end{center}
+Total : environ 4~h~30. Avec plus de cœurs, les étapes parallèles vont proportionnellement plus vite.
+
+%======================================================
+\section{À décider ensemble avant de pousser}\label{sec:checklist}
+\begin{decision}[Décisions]
+\begin{enumerate}[nosep]
+\item \textbf{Période du DAX} : \texttt{"1000\_obs"} ou \texttt{"periode"} ?
+\item \textbf{Filtre pour le DAX} : le choix automatique donne le bootstrap ; l'auxiliaire du papier passe aussi le critère à $N=512$ mais coûte 3 fois plus. Garder le bootstrap ?
+\item \textbf{Deuxième série du bivarié} : NZD/USD (proposé) ou une autre (CAD/USD, un indice boursier) ?
+\item \textbf{Bivarié} : le second passage ($\widehat R\le1{,}02$) suffit-il pour l'oral, ou relance-t-on plus long ou en paramétrisation transformée ?
+\item \textbf{Emplacement dans le dépôt} : \texttt{bonus/02\_bonus\_dax\_bivarie.ipynb} à côté de \texttt{rendu\_PMH/} ?
+\end{enumerate}
+\end{decision}
+
+\textbf{Liste de contrôle avant le push :}
+\begin{itemize}[nosep]
+\item[$\square$] le notebook est relu par au moins deux d'entre nous (\texttt{MODE\_TEST = True} pour vérifier qu'il tourne) ;
+\item[$\square$] la validation 0.4 retrouve les résultats AUD/USD ;
+\item[$\square$] les diagnostics A.6 et B.5 sont relus ($\widehat R$, ESS, traces) ;
+\item[$\square$] les figures sont relues et commentées ;
+\item[$\square$] \texttt{data/} et \texttt{figures\_bonus/} sont gérés (on garde les figures, éventuellement pas les données brutes) ;
+\item[$\square$] la source (\texttt{particles}, N.~Chopin) est citée.
+\end{itemize}
+
+%======================================================
+\section{La suite : VB ou RMHMC}\label{sec:suite}
+Le professeur demande de comparer avec \emph{une} autre méthode du papier. Deux options :
+\begin{itemize}
+\item \textbf{VB} : approximation variationnelle. La version du papier (VB à forme fixe de Salimans \& Knowles, avec un Kalman sur le modèle linéarisé) est longue à coder. Une version plus simple et honnête : VB gaussien en champ moyen sur $(\theta,h)$ avec un outil comme PyMC (ADVI), en l'annonçant comme tel. Message attendu : VB sous-estime la variance de $\sigma_\eta$.
+\item \textbf{RMHMC} : lourd à implémenter. Alternative raisonnable : HMC/NUTS (Stan ou PyMC) sur la posterior jointe $(\theta,h)$, en paramétrisation non centrée, annoncé comme « une méthode exacte à gradient, de la même famille que RMHMC ». Il permet aussi de vérifier nos posteriors PMMH par une méthode exacte indépendante.
+\end{itemize}
+Proposition : commencer par NUTS, qui sert à la fois de comparaison et de contrôle, puis VB si le temps le permet. C'est la prochaine étape, à faire ensemble.
+
+\vspace{1em}
+\small\textbf{Sources :} Shapovalova (2021), \emph{Entropy} 23(4), 466 ; bibliothèque \texttt{particles}, \url{https://github.com/nchopin/particles} ; Chopin \& Papaspiliopoulos (2020), \emph{An Introduction to Sequential Monte Carlo} ; FRED (\texttt{DEXUSAL}, \texttt{DEXUSNZ}) ; Yahoo Finance (\texttt{\^{}GDAXI}).
+\end{document}
