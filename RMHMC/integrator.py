@@ -9,8 +9,8 @@ import numpy as np
 from numpy.linalg import LinAlgError
 from scipy.linalg import cho_solve, cho_solve_banded, cholesky_banded
 
-from RMHMC.code.sv_geometry import dans_domaine_valide, metrique_et_derivees_sv, metrique_sv
-from RMHMC.code.sv_model import log_cible_et_grad
+from sv_geometry import dans_domaine_valide, metrique_et_derivees_sv, metrique_sv
+from sv_model import log_cible_et_grad
 
 LOG2PI = np.log(2.0 * np.pi)
 DIAG = Counter()  # causes de rejet, pour le diagnostic de la stabilité de l'algorithme

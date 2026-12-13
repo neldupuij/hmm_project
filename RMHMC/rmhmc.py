@@ -5,8 +5,8 @@ sert de début au pas suivant.
 """
 import numpy as np
 
-from RMHMC.code.integrator import DIAG, energie_hamiltonienne, etat_geometrique, pas_leapfrog
-from RMHMC.code.sv_geometry import depuis_espace_libre
+from integrator import DIAG, energie_hamiltonienne, etat_geometrique, pas_leapfrog
+from sv_geometry import depuis_espace_libre
 
 
 def echantillonner_impulsion(F, rng):

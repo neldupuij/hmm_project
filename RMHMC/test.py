@@ -11,10 +11,10 @@ Lancer : python test_rmhmc.py
 """
 import numpy as np
 
-import RMHMC.code.integrator as integrator
-import RMHMC.code.rmhmc as rmhmc
-import RMHMC.code.sv_geometry as sv_geometry
-import RMHMC.code.sv_model as sv_model
+import integrator
+import rmhmc
+import sv_geometry
+import sv_model
 
 
 # ----------------------------------------------------------------------
@@ -183,7 +183,7 @@ def test_gradient_H(T=20, seed=0, eps=1e-6, seuil=1e-4):
     q, e = etat_valide(T, y, rng)
     p = rng.standard_normal(T + 3)
 
-    grad_ana = integrator._grad_q(e.F, p, e.base, e.dG)
+    grad_ana = integrator.grad_q(e.F, p, e.base, e.dG)
     num = gradient_numerique(lambda x: H_de(x, p, y), q, h=eps)
     if not np.all(np.isfinite(num)):
         print("  gradient numérique non fini : H non fini au voisinage de q")

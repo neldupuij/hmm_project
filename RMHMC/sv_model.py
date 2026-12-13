@@ -16,8 +16,8 @@ q = [h_0..h_{T-1}, u_beta, u_phi, u_sigma], u = (log beta, atanh phi, log sigma)
 """
 
 import numpy as np
-from RMHMC.code.sv_geometry import depuis_espace_libre, log_jacobien_et_grad
-from RMHMC.code.sv_geometry import vers_espace_libre
+from sv_geometry import depuis_espace_libre, log_jacobien_et_grad
+from sv_geometry import vers_espace_libre
 
 LOG2PI = np.log(2 * np.pi)
 A_PHI, B_PHI = 20, 1.5
