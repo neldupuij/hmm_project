@@ -1,2 +1,2 @@
-resultats/
 __pycache__/
+resultats/**/*.npz

@@ -65,10 +65,3 @@ def afficher_et_sauvegarder_ess_rmhmc(
         writer = csv.DictWriter(f_csv, fieldnames=colonnes, delimiter=";")
         writer.writeheader()
         writer.writerows(lignes)
-
-    lignes_md = [
-        "| " + " | ".join(colonnes) + " |",
-        "| " + " | ".join(["---"] * len(colonnes)) + " |",
-        *("| " + " | ".join(str(r[c]) for c in colonnes) + " |" for r in lignes),
-    ]
-    (dossier / f"{prefixe}.md").write_text("\n".join(lignes_md) + "\n", encoding="utf-8")
