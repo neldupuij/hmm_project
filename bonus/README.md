@@ -5,7 +5,6 @@ Questions 2 et 3 du projet, traitées avec la bibliothèque `particles` (N. Chop
 | Fichier | Contenu |
 |---|---|
 | `02_bonus_dax_bivarie.ipynb` | Notebook exécuté, avec toutes les sorties |
-| `fiche_bonus.pdf` / `.tex` | Fiche explicative : choix, résultats, interprétation |
 | `data/` | Données utilisées (DAX Yahoo `^GDAXI`, FRED `DEXUSAL` et `DEXUSNZ`) : le notebook tourne sans Internet |
 | `figures_bonus/` | Figures (`.png`), résumés (`.csv`) et tirages (`.npz`), préfixés par la section du notebook |
 
@@ -24,4 +23,4 @@ jupyter notebook 02_bonus_dax_bivarie.ipynb
 ## Résultats principaux
 
 - **DAX** (bootstrap, N = 512, 10 chaînes × 5 000) : β = 0,901, φ = 0,959, σ_η = 0,179 ; R̂ ≤ 1,011, ESS > 2 000.
-- **Bivarié AUD/NZD** : voir la section B.5 du notebook et la fiche (le premier passage n'a pas convergé ; il sert de pilote au second).
+- **Bivarié AUD/NZD** (bootstrap, N = 1 024, 4 chaînes × 12 000) : ρ = 0,745 ; R̂ ≤ 1,021. Le premier passage (section B.4) n'a pas convergé et sert de pilote au second (section B.5).

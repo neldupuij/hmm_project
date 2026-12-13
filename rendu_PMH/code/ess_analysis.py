@@ -206,8 +206,9 @@ def main():
         )
 
     tirages, par_chaine, synthese = resumer_les_chaines(chaines, acceptations, temps, chauffe)
-    par_chaine.to_csv(sortie / "diagnostics_par_chaine.csv", index=False)
-    synthese.to_csv(sortie / "synthese.csv", index=False)
+    # Fichiers à part : ne pas écraser ceux de verifier_monte_carlo.py (autres définitions de R-hat et d'ESS).
+    par_chaine.to_csv(sortie / "diagnostics_par_chaine_ess_classique.csv", index=False)
+    synthese.to_csv(sortie / "synthese_ess_classique.csv", index=False)
     tracer(graphiques, tirages)
     tracer_variabilite(graphiques, par_chaine)
     print(synthese.to_string(index=False), flush=True)
