@@ -36,11 +36,10 @@ L'état est $q = [h_0, \dots, h_{T-1}, \log\beta, \operatorname{atanh}\varphi, \
 
 ```bash
 pip install numpy pandas scipy matplotlib
-cd rendu_RMHMC/code
-python test_rmhmc.py                  # validation (à lancer en premier)
-python main.py --iters 5000 --burn-in 1000 --eps 0.05 --nb-pas 20 --graine 0
-python main_multi.py --iterations 5000 --chauffe 1000 --processus \
-    --eps 0.3 --nb-pas 10 --n-fp 20 --tol 1e-7
+cd RMHMC/code
+python test_rmhmc.py                  
+python main.py --iters 5000 --burn-in 1000 --eps 0.05 --nb-pas 20 --graine 0 # Une chaine
+python main_multiples_chaines.py # 10 chaines en parallèles
 ```
 
 Les sorties sont écrites dans `resultats/multiples_rmhmc/`.
