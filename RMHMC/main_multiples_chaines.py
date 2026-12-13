@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from time import perf_counter
+import os
 
 import matplotlib
 matplotlib.use("Agg")
@@ -65,7 +66,7 @@ def lancer_chaine_rmhmc(
         n_fp=n_fp,
         tol=tol,
         graine=graine,
-        afficher=False,
+        afficher=True,
     )
     duree = perf_counter() - debut
 
@@ -132,7 +133,7 @@ def tracer(sortie, tirages):
         axe = axes[indice]
         symbole = SYMBOLES[indice]
         x = tirages[:, :, indice].ravel()
-        axe.hist(x, bins=40, density=True, color="#cc66a8", alpha=0.6, label="Posterior")
+        axe.hist(x, bins=40, density=True, color="yellow", alpha=0.6, label="Posterior")
 
         grille = np.linspace(x.min(), x.max(), 400)
         if indice == 2:
@@ -196,11 +197,11 @@ def tracer_chaines(sortie, chaines, chauffe):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iterations", type=int, default=100)
-    parser.add_argument("--chauffe", type=int, default=10)
-    parser.add_argument("--travailleurs", type=int, default=4)
-    parser.add_argument("--eps", type=float, default=0.2, help="Pas leapfrog")
-    parser.add_argument("--nb-pas", type=int, default=15, help="Pas leapfrog par itération")
+    parser.add_argument("--iterations", type=int, default=5000) # On fait moins d'itérations que dans l'article pour éviter un trop long temps de calcul
+    parser.add_argument("--chauffe", type=int, default=1000)
+    parser.add_argument("--travailleurs", type=int, default=os.cpu_count()) # On met le max de coeurs en parallèles pour aller plus vite
+    parser.add_argument("--eps", type=float, default=0.3, help="Pas leapfrog")
+    parser.add_argument("--nb-pas", type=int, default=10, help="Pas leapfrog par itération")
     parser.add_argument("--n-fp", type=int, default=20, help="Itérations max de point fixe")
     parser.add_argument("--tol", type=float, default=1e-7, help="Tolérance des points fixes")
     parser.add_argument("--chemin-audusd", type=str, default=None)
