@@ -67,7 +67,15 @@ def log_normal_pdf(x, mean, std):
 
 
 def auxiliary_pf(y, beta, phi, sigma, N, c=2.0, seed=None, *, retourner_trajectoire=False):
-    """Estimer log L et, sur demande, tirer une trajectoire cachée."""
+    """Estimer log L et, sur demande, tirer une trajectoire cachée.
+
+    Malgré son nom, c'est un filtre GUIDÉ : chaque particule est proposée selon
+    N(phi*h + décalage, sigma^2), le décalage venant de la linéarisation de
+    log p(y_t | h_t) autour de phi*h (proposition de Pitt et Shephard), et le
+    poids vaut g * f / q. Il n'y a pas la première étape de rééchantillonnage
+    d'un filtre auxiliaire complet. L'estimateur de la vraisemblance reste sans
+    biais, ce qui suffit pour que le PMH soit exact.
+    """
     y = np.asarray(y, dtype=float)
     if y.ndim != 1 or not len(y) or N < 1:
         raise ValueError("Le filtre nécessite une série non vide et N ≥ 1.")
@@ -156,3 +164,7 @@ def _filtre_guidé(y, beta, phi, sigma, N, c, rng, retourner_trajectoire):
             indice = parents[t, indice]
             trajectoire[t] = etats[t, indice]
     return log_L_hat, trajectoire
+
+
+# Nom exact du filtre, à utiliser de préférence (même fonction).
+guided_pf = auxiliary_pf

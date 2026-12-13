@@ -11,7 +11,9 @@ from pmh import pmh
 
 
 def charger_rendements():
-    fichier = Path(__file__).resolve().parents[2] / "hmm_project" / "pmh" / "aud_usd_fred.csv"
+    # Copie des données FRED (DEXUSAL) déjà présente dans le dépôt, dossier rhmc/ ;
+    # téléchargement direct depuis FRED seulement si le fichier est absent.
+    fichier = Path(__file__).resolve().parents[2] / "rhmc" / "aud_usd_fred.csv"
     if not fichier.is_file():
         fichier = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXUSAL&cosd=1994-01-01&coed=2003-12-31"
     taux = pd.read_csv(fichier, index_col=0, parse_dates=True)["DEXUSAL"]
