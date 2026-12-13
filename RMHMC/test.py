@@ -1,9 +1,9 @@
 """
-Tests de validation du RMHMC SV (nouvelle API), dans l'ordre des dépendances :
+Tests de validation du modèle RMHMC SV, dans l'ordre des dépendances :
   1. termes de sv_model et Jacobien, par différences finies
   2. cible jointe log_cible_et_grad
   3. métrique G et dG
-  4. gradient de H (_gradient_base + _grad_q) contre différences finies de H
+  4. gradient de H (gradient_base + grad_q) contre différences finies de H
   5. |dH| en fonction de eps (diagnostic)
   6. réversibilité de pas_leapfrog
 

@@ -86,7 +86,7 @@ def rmhmc(rendements, etat_initial, eps, nb_pas, nombre_iterations, n_fp=12, tol
         e, accepte = iteration(e, eps, nb_pas, y, rng, n_fp, tol)
         acceptations[i - 1] = accepte
         enregistrer(i, e)
-        if afficher and (i == 1 or i == n or i % 10 == 0):
+        if afficher and (i == 1 or i == n or i % 100 == 0):
             b, f, s = chaine[i]
             print(f"Itération {i} | accepté = {accepte} | [beta, phi, sigma] = [{b:.5f}, {f:.5f}, {s:.5f}]",
                   flush=True)
