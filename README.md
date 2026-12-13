@@ -6,8 +6,8 @@ Reproduction de la section 4.5 de « "Exact" and Approximate Methods for Bayesia
 
 | Dossier | Contenu |
 |---|---|
-| `rendu_PMH/` | Question 1 : PMH sur l'AUD/USD |
-| `rendu_RMHMC/` | Question 2 : RMHMC sur l'AUD/USD |
+| `rendu_PMH/` | Partie 1 : PMH sur l'AUD/USD |
+| `RMHMC/` | Partie 2 : RMHMC sur l'AUD/USD |
 | `bonus/` | DAX univarié et AUD/NZD bivarié (PMMH, bibliothèque `particles`) |
 
 ## Installation
