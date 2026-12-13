@@ -1,6 +1,6 @@
 # Projet : volatilité stochastique (AUD/USD et DAX)
 
-Reproduction de la section 4.5 de « "Exact" and Approximate Methods for Bayesian Inference: Stochastic Volatility Case Study » (Shapovalova, *Entropy*, 2021, 23, 466), avec deux méthodes MCMC : le PMH (question 1) et le RMHMC (question 2). Le bonus traite le DAX et un modèle bivarié avec la bibliothèque `particles`.
+Reproduction de la section 4.5 de « "Exact" and Approximate Methods for Bayesian Inference: Stochastic Volatility Case Study » (Shapovalova, *Entropy*, 2021, 23, 466), avec deux méthodes MCMC : le PMH (partie 1) et le RMHMC (partie 2). Le bonus traite le DAX et un modèle bivarié avec la bibliothèque `particles`.
 
 ## Organisation
 
