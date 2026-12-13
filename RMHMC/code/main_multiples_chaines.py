@@ -12,11 +12,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from donnees import preparer_donnees
-from eval_fig import PRIORS, SYMBOLES, densite_normalisee
-from eval_table import calculer_ess_mono
-from integrator import etat_geometrique
-from rmhmc import rmhmc
+from RMHMC.code.donnees import preparer_donnees
+from RMHMC.code.eval_fig import PRIORS, SYMBOLES, densite_normalisee
+from RMHMC.code.eval_table import calculer_ess_mono
+from RMHMC.code.integrator import etat_geometrique
+from RMHMC.code.rmhmc import rmhmc
 
 
 PARAMETRES = ("beta", "phi", "sigma")

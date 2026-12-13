@@ -4,11 +4,11 @@ from pathlib import Path
 
 import numpy as np
 
-from donnees import preparer_donnees
-from eval_fig import tracer_densites
-from eval_table import afficher_et_sauvegarder_ess_rmhmc, calculer_table
-from integrator import etat_geometrique
-from rmhmc import rmhmc
+from RMHMC.code.donnees import preparer_donnees
+from RMHMC.code.eval_fig import tracer_densites
+from RMHMC.code.eval_table import afficher_et_sauvegarder_ess_rmhmc, calculer_table
+from RMHMC.code.integrator import etat_geometrique
+from RMHMC.code.rmhmc import rmhmc
 
 PARAMS_INIT = (0.90, 0.95, 0.24)  # Déterminés empiriquement ordre (beta, phi, sigma) 
 

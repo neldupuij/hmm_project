@@ -11,10 +11,10 @@ Lancer : python test_rmhmc.py
 """
 import numpy as np
 
-import integrator
-import rmhmc
-import sv_geometry
-import sv_model
+import RMHMC.code.integrator as integrator
+import RMHMC.code.rmhmc as rmhmc
+import RMHMC.code.sv_geometry as sv_geometry
+import RMHMC.code.sv_model as sv_model
 
 
 # ----------------------------------------------------------------------
