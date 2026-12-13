@@ -31,14 +31,14 @@ Priors du papier (éq. 52) : $(\varphi+1)/2 \sim \text{Beta}(20, 1{,}5)$ dans le
 ## Commandes
 
 ```bash
-# Question 1 : PMH
+# Partie 1 : PMH
 cd rendu_PMH/code
 python essai_nombre_particules.py      # choix de N
 python calibrer_pas_pmh.py             # choix du pas
 python verifier_monte_carlo.py         # 10 chaînes finales
 python validation_complementaire.py    # vérifications
 
-# Question 2 : RMHMC
+# Partie 2 : RMHMC
 cd RMHMC/code
 python test_rmhmc.py
 python main_rmhmc.py --test                  # test rapide sur une seul chaine
