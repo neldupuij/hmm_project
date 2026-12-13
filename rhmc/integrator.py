@@ -1,6 +1,6 @@
 """
 Intégrateur RMHMC : leapfrog implicite (éq. 44-46) résolu par points fixes, énergie (éq. 42).
-Toute l'algèbre passe par la factorisation de Cholesky bande (O(T)).
+On utilise la factorisation de Cholesky bande (O(T)) pour améliorer le temps de calcul.
 """
 from collections import Counter
 from typing import NamedTuple
@@ -13,7 +13,7 @@ from sv_geometry import dans_domaine_valide, metrique_et_derivees_sv, metrique_s
 from sv_model import log_cible_et_grad
 
 LOG2PI = np.log(2.0 * np.pi)
-DIAG = Counter()  # causes de rejet, pour le diagnostic
+DIAG = Counter()  # causes de rejet, pour le diagnostic de la stabilité de l'algorithme
 
 
 class Factorisation(NamedTuple):
@@ -59,10 +59,10 @@ def energie_hamiltonienne(log_c, F, p):
     return -log_c + 0.5 * ((T + 3) * LOG2PI + F.logdet) + 0.5 * float(p @ vitesse(F, p))
 
 
-def _diag_et_surdiag_inverse(F):
+def diag_et_surdiag_inverse(F):
     """
-    Diagonale et sur-diagonale de G_h^{-1} (récurrence de Takahashi).
-    Pivots LDL^T : D_i = U_ii^2, et L_{i+1,i} = e_i / D_i.
+    Diagonale (T,) et sur-diagonale (T-1,) de G_h^{-1} en O(T) (récurrence de
+    Takahashi), sans inverser G_h en entier, pour calculer les traces Tr(G_h^{-1} dG_h).
     """
     e = F.G[1]
     piv = F.cb[1] ** 2
@@ -77,10 +77,10 @@ def _diag_et_surdiag_inverse(F):
     return zd, ze
 
 
-def _gradient_base(F, grad_c, dG):
+def gradient_base(F, grad_c, dG):
     """Partie de grad_q H indépendante de p : -grad log pi + 1/2 tr(G^{-1} dG/du_k)."""
     T = len(F.G[0])
-    zd, ze = _diag_et_surdiag_inverse(F)
+    zd, ze = diag_et_surdiag_inverse(F)
     G_u_inv = np.linalg.inv(F.G[2])
 
     base = -grad_c.copy()
@@ -90,7 +90,7 @@ def _gradient_base(F, grad_c, dG):
     return base
 
 
-def _grad_q(F, p, base, dG):
+def grad_q(F, p, base, dG):
     """grad_q H = base - 1/2 p^T G^{-1} dG G^{-1} p."""
     T = len(F.G[0])
     v = vitesse(F, p)
@@ -120,15 +120,15 @@ def etat_geometrique(q, y):
     except LinAlgError:
         DIAG["G_non_pd"] += 1
         return None
-    base = _gradient_base(F, grad_c, dG)
+    base = gradient_base(F, grad_c, dG)
     return Etat(np.array(q, dtype=float), log_c, F, dG, base)
 
 
-def _point_fixe_impulsion(e, p, eps, n_fp, tol):
+def point_fixe_impulsion(e, p, eps, n_fp, tol):
     """Éq. (44) : p_demi = p - eps/2 grad_q H(q, p_demi), q fixé à q(t)."""
     p_demi = p
     for _ in range(n_fp):
-        g = _grad_q(e.F, p_demi, e.base, e.dG)
+        g = grad_q(e.F, p_demi, e.base, e.dG)
         if not np.all(np.isfinite(g)):
             break
         p_new = p - 0.5 * eps * g
@@ -139,7 +139,7 @@ def _point_fixe_impulsion(e, p, eps, n_fp, tol):
     return None
 
 
-def _point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol):
+def point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol):
     """Éq. (45) : q_suiv = q + eps/2 (v0 + G(q_suiv)^{-1} p_demi), résolu par point fixe."""
     q_s, F_s = e.q, e.F
     for _ in range(n_fp):
@@ -161,18 +161,18 @@ def pas_leapfrog(e, p, eps, y, n_fp=12, tol=1e-7):
     """
     T = len(y)
     try:
-        p_demi = _point_fixe_impulsion(e, p, eps, n_fp, tol)
+        p_demi = point_fixe_impulsion(e, p, eps, n_fp, tol)
         if p_demi is None:
             return None
         v0 = vitesse(e.F, p_demi)
-        q_suiv = _point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol)
+        q_suiv = point_fixe_position(e, p_demi, v0, eps, T, n_fp, tol)
         if q_suiv is None:
             return None
         e_suiv = etat_geometrique(q_suiv, y)
         if e_suiv is None:
             return None
         # Éq. (46) : second demi-pas en impulsion, gradient évalué en q(t+eps)
-        p_suiv = p_demi - 0.5 * eps * _grad_q(e_suiv.F, p_demi, e_suiv.base, e_suiv.dG)
+        p_suiv = p_demi - 0.5 * eps * grad_q(e_suiv.F, p_demi, e_suiv.base, e_suiv.dG)
     except LinAlgError:
         DIAG["echec_algebre"] += 1
         return None

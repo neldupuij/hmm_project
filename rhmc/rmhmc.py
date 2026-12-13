@@ -25,7 +25,7 @@ def echantillonner_impulsion(F, rng):
 def iteration(e, eps, nb_pas, y, rng, n_fp, tol):
     """Une itération de l'algo RMHMC : 
     1) Tirage aléatoire d'une impulsion
-    2) nb_pas pas de leapfrog
+    2) nb_pas pas de taille eps de leapfrog
     3) Metropolis Hasting avec l'acceptation/rejet du sample . 
     Renvoie (etat, accepte)."""
     p0 = echantillonner_impulsion(e.F, rng)

@@ -5,12 +5,12 @@ from pathlib import Path
 import numpy as np
 
 from donnees import preparer_donnees
-from eval_fig7 import tracer_densites_rmhmc_audusd
-from eval_table8 import afficher_et_sauvegarder_ess_rmhmc, calculer_ess_rmhmc
+from eval_fig import tracer_densites
+from eval_table import afficher_et_sauvegarder_ess_rmhmc, calculer_table
 from integrator import etat_geometrique
 from rmhmc import rmhmc
 
-PARAMS_INIT = (0.90, 0.95, 0.24)  # ordre (beta, phi, sigma), identique à donnees.py
+PARAMS_INIT = (0.90, 0.95, 0.24)  # Déterminés empiriquement ordre (beta, phi, sigma) 
 
 
 def parser_arguments():
@@ -18,15 +18,14 @@ def parser_arguments():
         description="RMHMC conjoint (h + paramètres) sur AUD/USD (Section 4.5)"
     )
     parser.add_argument("--test", action="store_true", help="Test rapide (100 itérations, burn-in 5)")
-    parser.add_argument("--iters", type=int, default=10000, help="Nombre d'itérations")
+    parser.add_argument("--iters", type=int, default=20000, help="Nombre d'itérations")
     parser.add_argument("--burn-in", type=int, default=1000, help="Itérations écartées")
     parser.add_argument("--graine", type=int, default=0)
-    parser.add_argument("--eps", type=float, default=0.1, help="Pas leapfrog")
-    parser.add_argument("--nb-pas", type=int, default=40, help="Pas leapfrog par itération")
-    parser.add_argument("--n-fp", type=int, default=12, help="Itérations max de point fixe")
+    parser.add_argument("--eps", type=float, default=0.3, help="Pas leapfrog")
+    parser.add_argument("--nb-pas", type=int, default=10, help="Pas leapfrog par itération")
+    parser.add_argument("--n-fp", type=int, default=20, help="Itérations max de point fixe")
     parser.add_argument("--tol", type=float, default=1e-7, help="Tolérance des points fixes")
     parser.add_argument("--chemin-audusd", type=str, default=None)
-    parser.add_argument("--mode-graphe", choices=["kde", "hist"], default="hist")
     return parser.parse_args()
 
 
@@ -69,7 +68,7 @@ def main():
     )
     duree = time.perf_counter() - t0
 
-    dossier = Path(__file__).resolve().parent / "resultats"
+    dossier = Path(__file__).resolve().parent / "resultats" / "rmhmc"
     dossier.mkdir(parents=True, exist_ok=True)
     prefixe = f"v2_{etiquette}_iter{n}"
     fichier = dossier / f"{prefixe}.npz"
@@ -87,19 +86,18 @@ def main():
     print(f"Moyenne [beta, phi, sigma] : {echantillons.mean(axis=0)}")
     print(f"Écart-type [beta, phi, sigma] : {echantillons.std(axis=0, ddof=1)}")
 
-    lignes_ess = calculer_ess_rmhmc(echantillons)
+    lignes_ess = calculer_table(echantillons)
     afficher_et_sauvegarder_ess_rmhmc(
         lignes=lignes_ess,
         dossier_sortie=dossier,
         prefixe=f"ess_{prefixe}",
-        titre="ESS RMHMC - AUD/USD (v2 joint)",
+        titre="ESS RMHMC - AUD/USD",
     )
 
-    chemin_fig = tracer_densites_rmhmc_audusd(
-        echantillons_rmhmc=echantillons,
+    chemin_fig = tracer_densites(
+        echantillons=echantillons,
         dossier_sortie=dossier,
-        nom_fichier=f"densites_{prefixe}.png",
-        mode=args.mode_graphe,
+        nom_fichier=f"densites_{prefixe}.png"
     )
     print(f"Densités sauvegardées dans : {chemin_fig}")
 
