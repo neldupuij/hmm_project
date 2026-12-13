@@ -39,7 +39,7 @@ python verifier_monte_carlo.py         # 10 chaînes finales
 python validation_complementaire.py    # vérifications
 
 # Partie 2 : RMHMC
-cd RMHMC/code
+cd RMHMC
 python test_rmhmc.py
 python main_rmhmc.py --test                  # test rapide sur une seul chaine
 python main_multiples_chaines.py             # 10 chaines finales

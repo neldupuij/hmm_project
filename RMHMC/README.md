@@ -36,7 +36,7 @@ L'état est $q = [h_0, \dots, h_{T-1}, \log\beta, \operatorname{atanh}\varphi, \
 
 ```bash
 pip install numpy pandas scipy matplotlib
-cd RMHMC/code
+cd RMHMC
 python test_rmhmc.py                  
 python main.py --iters 5000 --burn-in 1000 --eps 0.05 --nb-pas 20 --graine 0 # Une chaine
 python main_multiples_chaines.py # 10 chaines en parallèles
